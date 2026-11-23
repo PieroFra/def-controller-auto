@@ -5,7 +5,7 @@
 # Uso:  .\scripts\run_tests.ps1 [-BlenderExe <percorso\blender.exe>]
 # Exit: 0 se falliti==0, altrimenti 1.
 param(
-    [string]$BlenderExe = "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe"
+    [string]$BlenderExe = ""
 )
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
@@ -13,14 +13,19 @@ $Bootstrap = Join-Path $PSScriptRoot "run_ctrl_def_tests.py"
 $TempRoot = [System.IO.Path]::GetTempPath()
 $LogFile = Join-Path $TempRoot "ctrl_def_run_tests.log"
 
-# Blender: percorso di default; se assente, cerca "blender" nel PATH
+# Blender: se non passato, autodiscovery (env BLENDER_EXE/BLENDER_BIN, PATH, install standard).
+if (-not $BlenderExe) {
+    . (Join-Path $PSScriptRoot "..\tools\scripts\find_blender.ps1")
+    $blenderInfo = Get-BlenderInstall
+    $BlenderExe = $blenderInfo.BlenderExe
+}
 if (-not (Test-Path -LiteralPath $BlenderExe)) {
     $cmd = Get-Command blender -ErrorAction SilentlyContinue
     if ($null -ne $cmd) {
         $BlenderExe = $cmd.Source
         Write-Host "[run_tests] Default non trovato, uso blender nel PATH: $BlenderExe"
     } else {
-        Write-Host "[run_tests] ERRORE: blender.exe non trovato ('$BlenderExe' e nessun 'blender' nel PATH)."
+        Write-Host "[run_tests] ERRORE: blender.exe non trovato (hint='$BlenderExe', env BLENDER_EXE/BLENDER_BIN assenti, nessun 'blender' nel PATH)."
         exit 1
     }
 }

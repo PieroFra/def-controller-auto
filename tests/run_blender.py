@@ -39,6 +39,23 @@ try:
             except Exception as e:
                 print("FAIL", name, repr(e))
                 falliti += 1
+    # Secondo file: test snapshot/diff/rollback/atomic (feature v0.5)
+    if os.path.exists(r"C:\Users\checc\Desktop\BLENDER ADDONS\CTRL_DEF\tests\test_ctrl_def_snapshot.py"):
+        spec2 = importlib.util.spec_from_file_location("test_ctrl_def_snapshot", r"C:\Users\checc\Desktop\BLENDER ADDONS\CTRL_DEF\tests\test_ctrl_def_snapshot.py")
+        tests2 = importlib.util.module_from_spec(spec2)
+        spec2.loader.exec_module(tests2)
+        for name in sorted(dir(tests2)):
+            obj = getattr(tests2, name)
+            if callable(obj) and name.startswith("test_"):
+                if suites and not any(s in name.lower() for s in suites):
+                    continue
+                try:
+                    obj()
+                    print("PASS", name)
+                    passati += 1
+                except Exception as e:
+                    print("FAIL", name, repr(e))
+                    falliti += 1
 finally:
     try:
         mod.unregister()
