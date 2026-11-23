@@ -28,6 +28,7 @@ VERSION_MANIFEST = os.path.join(ROOT, "blender_manifest.toml")
 ORDINE_MODULI = [
     "ctrl_def_i18n.py",
     "ctrl_def_registry.py",
+    "ctrl_def_snapshot.py",
     "ctrl_def_shapes.py",
     "ctrl_def_properties.py",
     "ctrl_def_generation.py",
