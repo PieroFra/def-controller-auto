@@ -39,11 +39,11 @@ def _snapshot_bones(arm):
             "parent": bone.parent.name if bone.parent else None,
             "head_local": list(bone.head_local),
             "tail_local": list(bone.tail_local),
-            "roll": float(bone.roll),
-            "use_deform": bool(bone.use_deform),
-            "use_connect": bool(bone.use_connect),
-            "use_inherit_rotation": bool(bone.use_inherit_rotation),
-            "use_inherit_scale": bool(bone.use_inherit_scale),
+            "roll": float(getattr(bone, "roll", 0.0)),
+            "use_deform": bool(getattr(bone, "use_deform", True)),
+            "use_connect": bool(getattr(bone, "use_connect", False)),
+            "use_inherit_rotation": bool(getattr(bone, "use_inherit_rotation", True)),
+            "use_inherit_scale": bool(getattr(bone, "use_inherit_scale", True)),
         })
     return bones
 
@@ -170,11 +170,16 @@ def restore(snapshot):
                 current_bones[name] = eb
             eb.head = bone_info["head_local"]
             eb.tail = bone_info["tail_local"]
-            eb.roll = bone_info["roll"]
-            eb.use_deform = bone_info["use_deform"]
-            eb.use_connect = bone_info["use_connect"]
-            eb.use_inherit_rotation = bone_info["use_inherit_rotation"]
-            eb.use_inherit_scale = bone_info["use_inherit_scale"]
+            if hasattr(eb, "roll"):
+                eb.roll = bone_info["roll"]
+            if hasattr(eb, "use_deform"):
+                eb.use_deform = bone_info["use_deform"]
+            if hasattr(eb, "use_connect"):
+                eb.use_connect = bone_info["use_connect"]
+            if hasattr(eb, "use_inherit_rotation"):
+                eb.use_inherit_rotation = bone_info["use_inherit_rotation"]
+            if hasattr(eb, "use_inherit_scale"):
+                eb.use_inherit_scale = bone_info["use_inherit_scale"]
 
         # Ripristina parent dopo aver creato tutti i bone (evita errori di parent mancante)
         for bone_info in bones_snapshot:
