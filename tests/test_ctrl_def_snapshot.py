@@ -3,6 +3,7 @@
 # Copre le feature v0.5: Rig Score, Naming Doctor, Remap, Character Picker + undo atomico.
 import bpy
 import os
+import py_compile
 import sys
 
 # La radice del repo sta su sys.path: la preparazione del percorso e' compito della suite.
@@ -18,13 +19,19 @@ from test_ctrl_def import _reset, _addon_module, _new_armature, _add_bone
 def _arm_obj_with_bones(arm_name, bone_names):
     """Helper: crea armatura con bone DEF__* in catena verticale."""
     arm_obj, arm_data = _new_armature(arm_name)
-    y = 1.0
-    prev = None
-    for name in bone_names:
-        real = name if name.startswith("DEF_") else f"DEF_{name}"
-        _add_bone(arm_data, real, (0.0, 0.0, y), (0.0, 0.0, y + 0.5), prev)
-        prev = real
-        y += 0.5
+    # _add_bone richiede Edit Mode (come gli altri test in test_ctrl_def)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="EDIT")
+    try:
+        y = 1.0
+        prev = None
+        for name in bone_names:
+            real = name if name.startswith("DEF_") else f"DEF_{name}"
+            _add_bone(arm_data, real, (0.0, 0.0, y), (0.0, 0.0, y + 0.5), prev)
+            prev = real
+            y += 0.5
+    finally:
+        bpy.ops.object.mode_set(mode="OBJECT")
     return arm_obj
 
 
@@ -86,13 +93,14 @@ def test_snapshot_compute_diff():
 def test_snapshot_corrupted_registry_rollback():
     """Registry corrotto dopo snapshot: rollback ripristina stato pulito."""
     from ctrl_def_mods.ctrl_def_snapshot import take_snapshot, restore, cleanup_snapshot
-    from ctrl_def_mods.ctrl_def_registry import _read_registry, _write_registry
+    from ctrl_def_mods.ctrl_def_registry import _read_registry, _write_registry, _REGISTRY_CACHE
     _reset()
     arm_obj = _arm_obj_with_bones("RigSnapC", ["DEF_x"])
     _write_registry(arm_obj, {"CTRL_x": {"def": "DEF_x"}})
     snap = take_snapshot(arm_obj)
 
-    arm_obj["ctrl_def_generated"] = "{corrotto"
+    arm_obj["_ctrl_def_generated"] = "{corrotto"
+    _REGISTRY_CACHE.clear()
     reg = _read_registry(arm_obj)
     assert reg == {}, f"Registry corrotto dovrebbe degradare a {{}}: {reg!r}"
 
@@ -200,3 +208,4 @@ def test_manifest_rename_atomic():
     assert "tempfile" in source or "gettempdir" in source, "Snapshot non usa directory temporanea"
     assert "os.replace" in source, "Snapshot non usa sostituzione atomica"
     assert "fsync" in source, "Snapshot non usa fsync"
+    assert py_compile.compile(snap_path, doraise=True), "Snapshot non compila"
