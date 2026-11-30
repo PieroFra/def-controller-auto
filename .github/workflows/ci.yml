@@ -68,13 +68,43 @@ jobs:
           $platform = if ($IsWindows) { 'windows-x64' } else { 'linux-x64' }
           $extension = if ($IsWindows) { 'zip' } else { 'tar.xz' }
           $archive = "blender-$version-$platform.$extension"
-          $url = "https://download.blender.org/release/Blender$series/$archive"
+          # download.blender.org e' dietro Cloudflare e a volte serve una
+          # challenge "Just a moment..." agli IP dei runner: si prova con
+          # UA esplicito e si cade sui mirror ufficiali se il body non e'
+          # l'archivio atteso (magic bytes, non HTML).
+          $urls = @(
+            "https://download.blender.org/release/Blender$series/$archive",
+            "https://mirrors.dotsrc.org/blender/release/Blender$series/$archive",
+            "https://ftp.nluug.nl/pub/graphics/blender/release/Blender$series/$archive",
+            "https://mirror.clarkson.edu/blender/release/Blender$series/$archive"
+          )
+          $magic = if ($IsWindows) { ,0x50 } else { ,0xFD }
           $dest = Join-Path $env:RUNNER_TEMP "blender/$version"
           $downloads = Join-Path $env:RUNNER_TEMP 'blender/_downloads'
           New-Item -ItemType Directory -Force -Path $dest, $downloads | Out-Null
-          Write-Host "Download $url"
           $file = Join-Path $downloads $archive
-          Invoke-WebRequest -Uri $url -OutFile $file
+          $ok = $false
+          foreach ($url in $urls) {
+            foreach ($try in 1..2) {
+              Write-Host "Download (tentativo $try): $url"
+              try {
+                Invoke-WebRequest -Uri $url -OutFile $file `
+                  -UserAgent 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36' `
+                  -TimeoutSec 600
+                $bytes = [System.IO.File]::ReadAllBytes($file)
+                if ($bytes.Length -lt 10MB -or $bytes[0] -ne $magic[0]) {
+                  throw "il body non e' un archivio ($($bytes.Length) byte, magic 0x$('{0:X2}' -f $bytes[0])): probabile pagina HTML/challenge"
+                }
+                $ok = $true
+                break
+              } catch {
+                Write-Host "Fallito: $($_.Exception.Message)"
+                if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
+              }
+            }
+            if ($ok) { break }
+          }
+          if (-not $ok) { throw "Nessun mirror ha consegnato $archive" }
           tar -xf $file -C $dest
           if ($LASTEXITCODE -ne 0) { throw "Extraction failed: $archive" }
           Remove-Item -LiteralPath $file -Force
