@@ -4328,6 +4328,253 @@ def test_rig_score_e_naming_doctor_su_mesh_attiva():
 
 if __name__ == "__main__":
     _registra_addon_se_mancante()
+
+def test_ik_fk_switch_driver():
+    # M1 ciclo v0.6.0: ctrl_def.apply_ik_fk aggiunge a ogni vincolo CTRL_DEF_IK
+    # un driver su influence che legge la custom property "ik_fk" del pose
+    # bone target IK (0=FK, 1=IK). Idempotente. add_ik non crea driver da solo.
+    # Nota: niente depsgraph re-eval in headless (update_tag a forza su prop
+    # pilotate da driver crea dependency cycle): si verifica la struttura.
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.parent = "CHAIN"
+    arm_obj, arm_data = _new_armature("RigIkFk")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _build_chain(arm_data)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(arm_obj, ("DEF_arm.L", "DEF_forearm.L", "DEF_hand.L"))
+    res = bpy.ops.ctrl_def.generate()
+    assert res == {'FINISHED'}, f"Generazione catena fallita: {res}"
+    mod = _addon_module()
+    mod._ensure_armature_mode(bpy.context, arm_obj, 'POSE')
+    bpy.context.view_layer.update()
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("hand.L",), True)
+    stg.ik_chain_length = 3
+    bpy.context.view_layer.update()
+    res_ik = bpy.ops.ctrl_def.add_ik()
+    assert res_ik == {'FINISHED'}, f"add_ik fallito: {res_ik}"
+    pb_arm = arm_obj.pose.bones.get("arm.L")
+    con = pb_arm.constraints.get("CTRL_DEF_IK")
+    assert con is not None, "Vincolo CTRL_DEF_IK assente su arm.L"
+    arm_drivers = arm_obj.animation_data.drivers if arm_obj.animation_data else []
+    assert not any("influence" in fc.data_path for fc in arm_drivers),         "add_ik non deve creare il driver: va applicato con apply_ik_fk"
+
+    res_sync = bpy.ops.ctrl_def.apply_ik_fk()
+    assert res_sync == {'FINISHED'}, f"apply_ik_fk fallito: {res_sync}"
+    fcs = [fc for fc in arm_obj.animation_data.drivers if "influence" in fc.data_path]
+    assert len(fcs) == 1, f"Driver influence atteso 1, trovati {len(fcs)}"
+    fc = fcs[0]
+    assert fc.driver.is_valid, "Driver influence non valido"
+    assert fc.driver.expression == "ikfk",         f"expression driver {fc.driver.expression!r} invece di 'ikfk'"
+    var = fc.driver.variables[0]
+    assert var.type == 'SINGLE_PROP' and var.targets[0].id_type == 'OBJECT',         "Variabile driver non SINGLE_PROP su OBJECT"
+    assert var.targets[0].data_path == 'pose.bones["IK_hand.L"]["ik_fk"]',         f"data_path variabile {var.targets[0].data_path!r}"
+    pb_ik = arm_obj.pose.bones.get("IK_hand.L")
+    assert pb_ik is not None and abs(float(pb_ik.get("ik_fk", -1.0)) - 1.0) < 1e-6,         "Custom property ik_fk sul target IK mancante o non a 1.0"
+
+    # lo switch di scena propaga sui target IK (callback update, no cycle)
+    stg.ik_fk_switch = 0.0
+    assert abs(float(pb_ik.get("ik_fk", 1.0))) < 1e-6,         "Callback ik_fk_switch non ha propagato 0.0 sul target IK"
+    stg.ik_fk_switch = 1.0
+
+    # apply_ik_fk ripetuto: idempotente, niente driver duplicati
+    res_sync2 = bpy.ops.ctrl_def.apply_ik_fk()
+    assert res_sync2 == {'FINISHED'}, f"apply_ik_fk(2) fallito: {res_sync2}"
+    n = sum(1 for f in arm_obj.animation_data.drivers if "influence" in f.data_path)
+    assert n == 1, f"Driver influence duplicati dopo apply_ik_fk: {n}"
+
+
+def test_snap_fk_to_ik_roundtrip():
+    # M2 ciclo v0.6.0: ctrl_def.snap_fk_to_ik sposta il target IK sulla punta
+    # della catena posata in FK; dopo lo switch a IK la posa della punta resta
+    # la stessa (round-trip stabile).
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.parent = "CHAIN"
+    arm_obj, arm_data = _new_armature("RigSnapFk")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _build_chain(arm_data)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(arm_obj, ("DEF_arm.L", "DEF_forearm.L", "DEF_hand.L"))
+    res = bpy.ops.ctrl_def.generate()
+    assert res == {'FINISHED'}, f"Generazione catena fallita: {res}"
+    mod = _addon_module()
+    mod._ensure_armature_mode(bpy.context, arm_obj, 'POSE')
+    bpy.context.view_layer.update()
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("hand.L",), True)
+    stg.ik_chain_length = 3
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.add_ik() == {'FINISHED'}
+    assert bpy.ops.ctrl_def.apply_ik_fk() == {'FINISHED'}
+
+    def _switch(val):
+        # il driver legge la custom property ik_fk del target: si propaga
+        # via callback e in headless serve update_tag esplicito
+        stg.ik_fk_switch = val
+        arm_obj.update_tag()
+        bpy.context.view_layer.update()
+
+    def _punta_tail_world():
+        dg = bpy.context.evaluated_depsgraph_get()
+        dg.update()
+        arm_eval = arm_obj.evaluated_get(dg)
+        pb = arm_eval.pose.bones["hand.L"]
+        return arm_eval.matrix_world @ (pb.matrix @ Vector((0.0, pb.bone.length, 0.0)))
+
+    # Posa FK: switch a 0 e rotazione del primo anello della catena
+    _switch(0.0)
+    dg = bpy.context.evaluated_depsgraph_get()
+    dg.update()
+    con_eval = arm_obj.evaluated_get(dg).pose.bones["arm.L"].constraints.get("CTRL_DEF_IK")
+    assert con_eval is not None and con_eval.influence < 1e-6,         f"influence={getattr(con_eval, 'influence', None)} con switch a 0"
+    pb_arm = arm_obj.pose.bones["arm.L"]
+    # i pose bone nascono QUATERNION: senza XYZ la rotation_euler non agisce
+    pb_arm.rotation_mode = "XYZ"
+    pb_arm.rotation_euler = (0.6, 0.0, 0.15)
+    bpy.context.view_layer.update()
+    punta_fk = _punta_tail_world().copy()
+
+    # Snap FK->IK e ritorno a IK: la punta deve restare dove l'ha messa il FK
+    res_snap = bpy.ops.ctrl_def.snap_fk_to_ik()
+    assert res_snap == {'FINISHED'}, f"snap_fk_to_ik fallito: {res_snap}"
+    _switch(1.0)
+    punta_ik = _punta_tail_world()
+    delta = (punta_ik - punta_fk).length
+    assert delta < 1e-3,         f"Round-trip FK->IK non stabile: delta={delta:.6f} m"
+
+
+def test_pose_library_roundtrip():
+    # M3 ciclo v0.6.0: save_pose/load_pose su JSON dei controller CTRL
+    # (rot/loc/scale, frame-agnostic) con round-trip e blend 0.5.
+    import os as _os
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.parent = "CHAIN"
+    arm_obj, arm_data = _new_armature("RigPoseLib")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _build_chain(arm_data)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(arm_obj, ("DEF_arm.L", "DEF_forearm.L", "DEF_hand.L"))
+    res = bpy.ops.ctrl_def.generate()
+    assert res == {'FINISHED'}, f"Generazione catena fallita: {res}"
+
+    pose_path = _os.path.join(tempfile.gettempdir(), "ctrl_def_pose_m3_test.json")
+    # Posa iniziale: rotazione + traslazione su un controller
+    pb = arm_obj.pose.bones.get("arm.L")
+    assert pb is not None, "Controller arm.L assente"
+    # i pose bone nascono QUATERNION: senza XYZ la rotation_euler non agisce
+    pb.rotation_mode = "XYZ"
+    rot_salvata = (0.4, 0.0, 0.2)
+    loc_salvata = (0.01, 0.02, 0.03)
+    pb.rotation_euler = rot_salvata
+    pb.location = loc_salvata
+    bpy.context.view_layer.update()
+
+    res_save = bpy.ops.ctrl_def.save_pose(filepath=pose_path)
+    assert res_save == {'FINISHED'}, f"save_pose fallito: {res_save}"
+    assert _os.path.exists(pose_path), "File pose non creato"
+    with open(pose_path, "r", encoding="utf-8") as f_in:
+        contenuto = json.load(f_in)
+    assert "bones" in contenuto and "arm.L" in contenuto["bones"], \
+        "Il controller arm.L non e' nel JSON della pose"
+
+    # Si sporca la posa: valori diversi da quelli salvati
+    pb.rotation_euler = (0.0, 0.0, 0.0)  # XYZ resta dal set iniziale
+    pb.location = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+
+    # Round-trip pieno: factor 1.0 ripristina la posa salvata
+    res_load = bpy.ops.ctrl_def.load_pose(filepath=pose_path)
+    assert res_load == {'FINISHED'}, f"load_pose fallito: {res_load}"
+    for i in range(3):
+        assert abs(pb.rotation_euler[i] - rot_salvata[i]) < 1e-5, \
+            f"rot[{i}]={pb.rotation_euler[i]} invece di {rot_salvata[i]}"
+        assert abs(pb.location[i] - loc_salvata[i]) < 1e-5, \
+            f"loc[{i}]={pb.location[i]} invece di {loc_salvata[i]}"
+
+    # Blend 0.5: meta' tra la posa corrente (salvata) e l'identita'
+    res_blend = bpy.ops.ctrl_def.load_pose(filepath=pose_path, factor=0.5)
+    assert res_blend == {'FINISHED'}, f"load_pose blend fallito: {res_blend}"
+    # Con factor 0.5 la posa di partenza era quella salvata: resta invariata
+    for i in range(3):
+        assert abs(pb.rotation_euler[i] - rot_salvata[i]) < 1e-5, \
+            "Blend 0.5 da posa gia' salvata non e' idempotente"
+    # Blend 0.5 dall'identita': meta' della posa salvata
+    pb.rotation_euler = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    res_blend2 = bpy.ops.ctrl_def.load_pose(filepath=pose_path, factor=0.5)
+    assert res_blend2 == {'FINISHED'}
+    for i in range(3):
+        assert abs(pb.rotation_euler[i] - rot_salvata[i] * 0.5) < 1e-5, \
+            f"Blend 0.5: rot[{i}]={pb.rotation_euler[i]} atteso {rot_salvata[i] * 0.5}"
+
+    try:
+        _os.remove(pose_path)
+    except OSError:
+        pass
+
+
+def test_bone_browser_filter():
+    # M4 ciclo v0.6.0: Bone Browser, filtro puro su nome + layer. I bone nel
+    # registro contano come CTRL anche con nome pulito (pipeline DEF->CTRL);
+    # i controller generati ordinano prima; il rig non viene mai toccato.
+    mod = _addon_module()
+    assert callable(getattr(mod, "_bone_browser_matches", None)), \
+        "Funzione _bone_browser_matches non esportata dal monolite"
+    assert callable(getattr(mod, "_bone_layer", None)), \
+        "Funzione _bone_layer non esportata dal monolite"
+
+    # Layer dal prefisso del nome
+    assert mod._bone_layer("DEF_arm.L") == "DEF", "Layer atteso DEF"
+    assert mod._bone_layer("MCH_leg.L") == "MCH", "Layer atteso MCH"
+    assert mod._bone_layer("ORG_spine") == "ORG", "Layer atteso ORG"
+    assert mod._bone_layer("CTRL_root") == "CTRL", "Layer atteso CTRL"
+    assert mod._bone_layer("IK_hand.L") == "IK", "Layer atteso IK"
+    assert mod._bone_layer("arm.L") == "OTHER", "Layer atteso OTHER per nome pulito"
+
+    nomi = ["DEF_arm.L", "DEF_forearm.L", "arm.L", "forearm.L",
+            "IK_hand.L", "MCH_leg.L", "head"]
+    registro = {"arm.L": {"def": "DEF_arm.L"},
+                "forearm.L": {"def": "DEF_forearm.L"},
+                "head": {"def": "head_def"}}
+    # Filtro vuoto + ALL: tutto, generati prima e in ordine alfabetico
+    tutti = mod._bone_browser_matches(nomi, registro, "", "ALL")
+    assert tutti == ["arm.L", "forearm.L", "head", "DEF_arm.L",
+                     "DEF_forearm.L", "IK_hand.L", "MCH_leg.L"], \
+        f"Ordinamento generati-prima errato: {tutti}"
+    # Ricerca per testo, case insensitive
+    # "forearm" contiene "arm": matcha anche, e i generati ordinano prima
+    braccio = mod._bone_browser_matches(nomi, registro, "ARM", "ALL")
+    assert braccio == ["arm.L", "forearm.L", "DEF_arm.L", "DEF_forearm.L"], \
+        f"Filtro testo 'arm' errato: {braccio}"
+    # Layer CTRL: i soli controller generati (nomi puliti inclusi)
+    ctrls = mod._bone_browser_matches(nomi, registro, "", "CTRL")
+    assert ctrls == ["arm.L", "forearm.L", "head"], \
+        f"Layer CTRL deve includere i nomi puliti nel registro: {ctrls}"
+    # Layer DEF: solo i prefissati
+    defs = mod._bone_browser_matches(nomi, registro, "", "DEF")
+    assert defs == ["DEF_arm.L", "DEF_forearm.L"], f"Filtro DEF errato: {defs}"
+    # Layer IK
+    iks = mod._bone_browser_matches(nomi, registro, "", "IK")
+    assert iks == ["IK_hand.L"], f"Filtro IK errato: {iks}"
+    # Nessun match: lista vuota (il box mostra l'avviso, senza toccare il rig)
+    vuoto = mod._bone_browser_matches(nomi, registro, "zzz", "ALL")
+    assert vuoto == [], "Filtro senza match deve restituire lista vuota"
+
+    # Proprieta' di scena: default vuoto/ALL e fuori dai preset (_SETTINGS_KEYS)
+    stg = bpy.context.scene.ctrl_def_settings
+    assert stg.bone_filter == "", "bone_filter default non vuoto"
+    assert stg.bone_layer_filter in ("ALL",), \
+        f"bone_layer_filter default {stg.bone_layer_filter!r} invece di ALL"
+    mod_ctrl = mod
+    assert "bone_filter" not in getattr(mod_ctrl, "_SETTINGS_KEYS", ("bone_filter",)) or \
+        not hasattr(mod_ctrl, "_SETTINGS_KEYS"), \
+        "bone_filter non deve entrare nei preset utente"
+
+
+if __name__ == "__main__":
     _TEST = (
         test_registration_elements,
         test_naming_pulito_e_prefisso,
@@ -4369,6 +4616,10 @@ if __name__ == "__main__":
         test_rig_score_ui_summary,
         test_rig_score_e_naming_doctor_su_mesh_attiva,
         test_add_ik_pose_mode_and_single_tip,
+        test_ik_fk_switch_driver,
+        test_snap_fk_to_ik_roundtrip,
+        test_pose_library_roundtrip,
+        test_bone_browser_filter,
     )
     _passati = 0
     _falliti = 0

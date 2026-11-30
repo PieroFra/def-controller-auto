@@ -3,6 +3,17 @@
 Tutte le modifiche notevoli di questo progetto verranno documentate in questo
 file. Il formato si basa su [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.6.0] - 2026-11-30
+
+### Added
+- IK/FK Switch (`ctrl_def.apply_ik_fk` + `ik_fk_switch` slider): opt-in driver on every `CTRL_DEF_IK` constraint influence, reading the `ik_fk` custom property of the IK target pose bone (pose domain, no dependency cycles). The Rig Score check 2.6 ("influence driven by a switch") turns OK on driven rigs.
+- Snap FK to IK (`ctrl_def.snap_fk_to_ik`): moves the IK target (and pole, re-projected along the FK bend plane) onto the tip of the FK-posed chain, so switching back to IK keeps the pose (round-trip tested).
+- Pose Library CTRL (`ctrl_def.save_pose` / `ctrl_def.load_pose`): JSON pose save/load of the CTRL controllers (rot/loc/scale, frame-agnostic) with optional linear blend (`factor` 0..1).
+- Bone Browser: search field and layer filter (DEF/MCH/ORG/CTRL/IK/Other) in a collapsible panel section; registered controllers count as CTRL layer even with clean names; read-only, the rig is never touched.
+
+### Tests
+- 52 tests green (4 new: IK/FK driver, FK->IK round-trip, pose library round-trip + blend, bone browser filter).
+
 ## [0.5.2] - 2026-11-22
 
 ### Fixed
