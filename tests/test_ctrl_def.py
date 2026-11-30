@@ -915,8 +915,8 @@ def test_bind_actd_rotazione():
         f"Target IK_hand.L non allineato a +Y globale: {tuple(round(c, 6) for c in dir_ik)}"
     assert arm_data.bones.get("IK_hand.L_pole") is None, \
         "Target pole creato senza richiesta (pole=False)"
-    con_ik = arm_obj.pose.bones["arm.L"].constraints.get("CTRL_DEF_IK")
-    assert con_ik is not None, "Constraint CTRL_DEF_IK mancante sul primo controller arm.L"
+    con_ik = arm_obj.pose.bones["hand.L"].constraints.get("CTRL_DEF_IK")
+    assert con_ik is not None, "Constraint CTRL_DEF_IK mancante sulla punta hand.L"
     assert con_ik.type == 'IK', f"Constraint CTRL_DEF_IK di tipo {con_ik.type!r} invece di 'IK'"
     assert con_ik.target == arm_obj, "Il constraint IK deve puntare all'armatura stessa"
     assert con_ik.subtarget == "IK_hand.L", \
@@ -947,8 +947,8 @@ def test_bind_actd_rotazione():
         f"Catena di 2 letta da _selected_ctrl_chains: {mod._selected_ctrl_chains(arm_obj)}"
     res_ik_due = bpy.ops.ctrl_def.add_ik()
     assert res_ik_due == {'FINISHED'}, f"add_ik su catena di 2 anelli: {res_ik_due}"
-    con_ik_due = arm_obj.pose.bones["forearm.L"].constraints.get("CTRL_DEF_IK")
-    assert con_ik_due is not None, "Constraint CTRL_DEF_IK mancante su forearm.L (catena di 2)"
+    con_ik_due = arm_obj.pose.bones["hand.L"].constraints.get("CTRL_DEF_IK")
+    assert con_ik_due is not None, "Constraint CTRL_DEF_IK mancante su hand.L (catena di 2)"
     assert con_ik_due.chain_count == 2, \
         f"chain_count della catena di 2: {con_ik_due.chain_count} invece di 2"
 
@@ -958,7 +958,7 @@ def test_bind_actd_rotazione():
                              pole=True)
     assert arm_data.bones.get("IK_hand.L_pole") is not None, \
         "Target IK_hand.L_pole non creato con pole=True"
-    assert arm_obj.pose.bones["arm.L"].constraints["CTRL_DEF_IK"].pole_subtarget \
+    assert arm_obj.pose.bones["hand.L"].constraints["CTRL_DEF_IK"].pole_subtarget \
         == "IK_hand.L_pole", "pole_subtarget del constraint IK non punta al target pole"
     res_remove_ik = bpy.ops.ctrl_def.remove()
     assert res_remove_ik == {'FINISHED'}, \
@@ -1328,7 +1328,7 @@ def test_snap_ik_to_fk():
 
     # I valori FK sono stati scritti: con il constraint IK mutato la posa
     # della catena deve restare identica a quella IK.
-    con_ik = arm_obj.pose.bones["arm.L"].constraints.get("CTRL_DEF_IK")
+    con_ik = arm_obj.pose.bones["hand.L"].constraints.get("CTRL_DEF_IK")
     assert con_ik is not None, \
         "Il constraint IK CTRL_DEF_IK e' stato rimosso da snap_ik_to_fk"
     con_ik.mute = True
@@ -1681,7 +1681,7 @@ def test_bake_ik_to_fk():
     res_bake = bpy.ops.ctrl_def.bake_ik_to_fk()
     assert res_bake == {'FINISHED'}, f"bake_ik_to_fk fallito con status: {res_bake}"
 
-    con_ik = arm_obj.pose.bones["arm.L"].constraints.get("CTRL_DEF_IK")
+    con_ik = arm_obj.pose.bones["hand.L"].constraints.get("CTRL_DEF_IK")
     assert con_ik is None, \
         "Il constraint IK CTRL_DEF_IK non e' stato rimosso da bake_ik_to_fk"
 
@@ -1902,7 +1902,7 @@ def test_snap_preserva_constraint_roll_ordine():
     arm_eval = arm_obj.evaluated_get(dg)
     rot_prima = arm_eval.pose.bones["hand.L"].matrix.to_quaternion().copy()
 
-    pb0 = arm_obj.pose.bones["arm.L"]
+    pb0 = arm_obj.pose.bones["hand.L"]
     con_prima = pb0.constraints.get("CTRL_DEF_IK")
     assert con_prima is not None, "Constraint IK assente prima dello snap"
     stato_constraint = (con_prima.name, con_prima.chain_count,
@@ -1913,7 +1913,7 @@ def test_snap_preserva_constraint_roll_ordine():
     res_snap = bpy.ops.ctrl_def.snap_ik_to_fk()
     assert res_snap == {'FINISHED'}, f"snap_ik_to_fk fallito con status: {res_snap}"
 
-    con_dopo = arm_obj.pose.bones["arm.L"].constraints.get("CTRL_DEF_IK")
+    con_dopo = arm_obj.pose.bones["hand.L"].constraints.get("CTRL_DEF_IK")
     assert con_dopo is not None, "Constraint IK rimosso da snap_ik_to_fk"
     # Il constraint deve restare lo stesso oggetto logico (stessi parametri)
     stato_dopo = (con_dopo.name, con_dopo.chain_count,
@@ -2363,7 +2363,7 @@ def test_rig_score_no_false_fail():
 
     # Driver sulla influence IK (check 2.2/2.6/4.1 sani).
     fcurve = arm_obj.driver_add(
-        'pose.bones["upperarm.L"].constraints["CTRL_DEF_IK"].influence')
+        'pose.bones["forearm.L"].constraints["CTRL_DEF_IK"].influence')
     fcurve.driver.expression = "1 - 0.5"
 
     bpy.ops.object.mode_set(mode='OBJECT')
@@ -4046,7 +4046,7 @@ def test_end_to_end_full_production_workflow():
     mod._ensure_armature_mode(bpy.context, src_obj, 'POSE')
     res_bake = bpy.ops.ctrl_def.bake_ik_to_fk()
     assert res_bake == {'FINISHED'}, f"bake_ik_to_fk fallito: {res_bake}"
-    assert src_obj.pose.bones["arm.L"].constraints.get("CTRL_DEF_IK") is None, \
+    assert src_obj.pose.bones["hand.L"].constraints.get("CTRL_DEF_IK") is None, \
         "Il constraint IK e' rimasto dopo bake_ik_to_fk"
 
     # Restore rigger e rig_score
@@ -4104,11 +4104,12 @@ def test_add_ik_pose_mode_and_single_tip():
     bone_ik = arm_data.bones.get("IK_hand.L")
     assert bone_ik is not None, \
         "Target IK_hand.L non creato selezionando solo hand.L"
-    # Il vincolo vive sul primo anello della catena ricostruita
-    pb_arm = arm_obj.pose.bones.get("arm.L")
-    assert pb_arm is not None, "Controller arm.L assente dopo add_ik"
-    con = pb_arm.constraints.get("CTRL_DEF_IK")
-    assert con is not None, "Vincolo CTRL_DEF_IK assente su arm.L"
+    # Il vincolo vive sulla punta della catena (semantica effector: la
+    # catena Blender sale dai padri, quindi il constraint sta sul bone finale)
+    pb_tip = arm_obj.pose.bones.get("hand.L")
+    assert pb_tip is not None, "Controller hand.L assente dopo add_ik"
+    con = pb_tip.constraints.get("CTRL_DEF_IK")
+    assert con is not None, "Vincolo CTRL_DEF_IK assente su hand.L"
     assert con.chain_count == 3, \
         f"chain_count={con.chain_count} invece di 3"
     assert arm_obj.mode == 'POSE', \
@@ -4354,9 +4355,9 @@ def test_ik_fk_switch_driver():
     bpy.context.view_layer.update()
     res_ik = bpy.ops.ctrl_def.add_ik()
     assert res_ik == {'FINISHED'}, f"add_ik fallito: {res_ik}"
-    pb_arm = arm_obj.pose.bones.get("arm.L")
+    pb_arm = arm_obj.pose.bones.get("hand.L")
     con = pb_arm.constraints.get("CTRL_DEF_IK")
-    assert con is not None, "Vincolo CTRL_DEF_IK assente su arm.L"
+    assert con is not None, "Vincolo CTRL_DEF_IK assente su hand.L"
     arm_drivers = arm_obj.animation_data.drivers if arm_obj.animation_data else []
     assert not any("influence" in fc.data_path for fc in arm_drivers),         "add_ik non deve creare il driver: va applicato con apply_ik_fk"
 
@@ -4427,7 +4428,7 @@ def test_snap_fk_to_ik_roundtrip():
     _switch(0.0)
     dg = bpy.context.evaluated_depsgraph_get()
     dg.update()
-    con_eval = arm_obj.evaluated_get(dg).pose.bones["arm.L"].constraints.get("CTRL_DEF_IK")
+    con_eval = arm_obj.evaluated_get(dg).pose.bones["hand.L"].constraints.get("CTRL_DEF_IK")
     assert con_eval is not None and con_eval.influence < 1e-6,         f"influence={getattr(con_eval, 'influence', None)} con switch a 0"
     pb_arm = arm_obj.pose.bones["arm.L"]
     # i pose bone nascono QUATERNION: senza XYZ la rotation_euler non agisce
@@ -4443,6 +4444,73 @@ def test_snap_fk_to_ik_roundtrip():
     punta_ik = _punta_tail_world()
     delta = (punta_ik - punta_fk).length
     assert delta < 1e-3,         f"Round-trip FK->IK non stabile: delta={delta:.6f} m"
+
+
+def test_snap_fk_to_ik_bent_pose():
+    # Regressione fix 0.6.0: con il constraint sulla RADICE la catena Blender
+    # e' un solo bone e l'IK non piega mai: una posa FK con piega interna
+    # (rotazione del MEDIO della catena, non della radice) non era
+    # riproducibile e la punta saltava di ~0.4 m dopo lo snap. Con il
+    # constraint sulla PUNTA (effector) il round-trip deve tenere.
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.parent = "CHAIN"
+    stg.ik_chain_length = 3
+    arm_obj, arm_data = _new_armature("RigSnapBent")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _build_chain(arm_data)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(arm_obj, ("DEF_arm.L", "DEF_forearm.L", "DEF_hand.L"))
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}, "generate fallito"
+    mod = _addon_module()
+    mod._ensure_armature_mode(bpy.context, arm_obj, 'POSE')
+    bpy.context.view_layer.update()
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("hand.L",), True)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.add_ik() == {'FINISHED'}, "add_ik fallito"
+    # il constraint deve stare sulla PUNTA, con chain_count = lunghezza catena
+    pb_tip = arm_obj.pose.bones.get("hand.L")
+    con = pb_tip.constraints.get("CTRL_DEF_IK")
+    assert con is not None and con.type == 'IK', "CTRL_DEF_IK assente su hand.L"
+    assert con.chain_count == 3, f"chain_count={con.chain_count} invece di 3"
+    assert bpy.ops.ctrl_def.apply_ik_fk() == {'FINISHED'}, "apply_ik_fk fallito"
+
+    def _switch(val):
+        stg.ik_fk_switch = val
+        arm_obj.update_tag()
+        bpy.context.view_layer.update()
+
+    def _punta_tail_world():
+        dg = bpy.context.evaluated_depsgraph_get()
+        dg.update()
+        arm_eval = arm_obj.evaluated_get(dg)
+        pb = arm_eval.pose.bones["hand.L"]
+        return arm_eval.matrix_world @ (pb.matrix @ Vector((0.0, pb.bone.length, 0.0)))
+
+    # Posa FK con PIEGA INTERNA: si ruota forearm.L (il medio), non la radice
+    _switch(0.0)
+    pb_fore = arm_obj.pose.bones["forearm.L"]
+    pb_fore.rotation_mode = "XYZ"
+    pb_fore.rotation_euler = (0.55, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    punta_fk = _punta_tail_world().copy()
+    # sanita': la piega interna deve muovere davvero la punta
+    punta_rest = Vector((0.0, 0.0, 2.2))
+    assert (punta_fk - punta_rest).length > 0.1, \
+        f"Posa FK non piegata: punta={tuple(punta_fk)}"
+
+    # Snap + ritorno a IK: la punta deve restare dove l'ha messa il FK
+    assert bpy.ops.ctrl_def.snap_fk_to_ik() == {'FINISHED'}, "snap_fk_to_ik fallito"
+    _switch(1.0)
+    punta_ik = _punta_tail_world()
+    delta = (punta_ik - punta_fk).length
+    assert delta < 1e-3, \
+        f"Round-trip con posa piegata non stabile: delta={delta:.6f} m"
+
+    # il constraint resta sulla punta e non migra sulla radice
+    assert arm_obj.pose.bones["arm.L"].constraints.get("CTRL_DEF_IK") is None, \
+        "CTRL_DEF_IK duplicato sulla radice dopo lo snap"
 
 
 def test_pose_library_roundtrip():

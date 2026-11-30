@@ -2245,9 +2245,22 @@ def _add_ik_target_chain(arm, bcoll_name, chain, pole=False, align_world_y=True,
         bcoll_ik.assign(ebone)
         creati += 1
     bpy.ops.object.mode_set(mode='OBJECT')
-    pbone = arm.pose.bones.get(chain[0])
+    # Il constraint IK va sul bone di PUNTA (effector): la catena di Blender
+    # e' effector + antenati, quindi chain_count = len(chain) copre esattamente
+    # i controller. Sulla radice il solver vedrebbe solo se stesso (nessun
+    # antenato sopra la radice) e l'IK degenererebbe in una rotazione sola
+    # della radice, senza piegare mai la catena.
+    pbone = arm.pose.bones.get(chain[-1])
     if pbone is None:
         return creati
+    # Rig generati fino alla 0.5.2 hanno il constraint sulla radice: si
+    # rimuove, cosi' rieseguire add_ik su un rig esistente lo aggiorna
+    # senza lasciare due IK in conflitto.
+    pb_root = arm.pose.bones.get(chain[0])
+    if pb_root is not None and pb_root is not pbone:
+        old_con = pb_root.constraints.get("CTRL_DEF_IK")
+        if old_con is not None:
+            pb_root.constraints.remove(old_con)
     con = pbone.constraints.get("CTRL_DEF_IK")
     if con is not None and con.type != 'IK':
         pbone.constraints.remove(con)
@@ -2638,6 +2651,26 @@ def _collect_ik_chains(arm, data):
             chain_count = 8
         if pb.name not in data:
             continue
+        # Semantica effector (0.6.0+): il constraint sta sulla punta e la
+        # catena Blender sale verso i padri. Si ricostruisce radice-prima.
+        antenati = []
+        cur = pb
+        for _ in range(chain_count - 1):
+            par = cur.parent
+            if par is None:
+                break
+            if par.name not in data or par.name.startswith("IK_"):
+                break
+            antenati.append(par.name)
+            cur = par
+        if antenati:
+            chain = list(reversed(antenati)) + [pb.name]
+            if tuple(chain) not in seen:
+                seen.add(tuple(chain))
+                chains.append(chain)
+            continue
+        # Legacy (<= 0.5.2): constraint sulla radice, la catena scende nei
+        # figli come prima.
         chain = [pb.name]
         current = pb
         for _ in range(chain_count - 1):
@@ -2668,13 +2701,16 @@ def _collect_ik_chains(arm, data):
             for catena in _selected_ctrl_chains(arm):
                 if not catena:
                     continue
-                first_pb = arm.pose.bones.get(catena[0])
-                if first_pb is None:
+                primi = [arm.pose.bones.get(catena[0])]
+                if len(catena) > 1 and catena[-1] != catena[0]:
+                    primi.append(arm.pose.bones.get(catena[-1]))
+                if not any(pb_c is not None
+                           and pb_c.constraints.get("CTRL_DEF_IK") is not None
+                           for pb_c in primi):
                     continue
-                if first_pb.constraints.get("CTRL_DEF_IK") is not None:
-                    if tuple(catena) not in seen:
-                        seen.add(tuple(catena))
-                        chains.append(list(catena))
+                if tuple(catena) not in seen:
+                    seen.add(tuple(catena))
+                    chains.append(list(catena))
         except Exception:
             pass
     return chains
@@ -2790,11 +2826,18 @@ class CTRLDEF_OT_snap_fk_to_ik(Operator):
             return {'CANCELLED'}
         mutati = []
         for chain in chains:
-            pb_root = arm.pose.bones.get(chain[0])
-            if pb_root is None:
-                continue
-            con = pb_root.constraints.get("CTRL_DEF_IK")
-            if con is None or getattr(con, "type", "") != 'IK':
+            # Il constraint IK sta sulla punta (0.6.0+); sui rig legacy
+            # (<= 0.5.2) sta sulla radice: si cerca lungo tutta la catena.
+            con = None
+            for nome_con in chain:
+                pb_con = arm.pose.bones.get(nome_con)
+                if pb_con is None:
+                    continue
+                cand = pb_con.constraints.get("CTRL_DEF_IK")
+                if cand is not None and getattr(cand, "type", "") == 'IK':
+                    con = cand
+                    break
+            if con is None:
                 continue
             mutati.append((chain, con))
         if not mutati:
@@ -3171,12 +3214,15 @@ class CTRLDEF_OT_bake_ik_to_fk(Operator):
             for chain in chains:
                 if not chain:
                     continue
-                first_name = chain[0]
-                pb = arm.pose.bones.get(first_name)
-                if pb is None:
-                    continue
-                con = pb.constraints.get("CTRL_DEF_IK")
-                if con is not None:
+                # Il constraint sta sulla punta (0.6.0+), sulla radice nei rig
+                # legacy (<= 0.5.2): si cerca lungo tutta la catena.
+                for nome_con in chain:
+                    pb = arm.pose.bones.get(nome_con)
+                    if pb is None:
+                        continue
+                    con = pb.constraints.get("CTRL_DEF_IK")
+                    if con is None:
+                        continue
                     try:
                         pb.constraints.remove(con)
                     except Exception:

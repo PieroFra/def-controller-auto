@@ -11,8 +11,11 @@ file. Il formato si basa su [Keep a Changelog](https://keepachangelog.com/).
 - Pose Library CTRL (`ctrl_def.save_pose` / `ctrl_def.load_pose`): JSON pose save/load of the CTRL controllers (rot/loc/scale, frame-agnostic) with optional linear blend (`factor` 0..1).
 - Bone Browser: search field and layer filter (DEF/MCH/ORG/CTRL/IK/Other) in a collapsible panel section; registered controllers count as CTRL layer even with clean names; read-only, the rig is never touched.
 
+### Fixed
+- IK chains now work as real chains: `add_ik` places the `CTRL_DEF_IK` constraint on the chain tip (Blender semantics: the IK chain is effector + ancestors). Until 0.5.2 the constraint sat on the root, where Blender sees a chain of one bone: the "IK" degenerated to a single root rotation and never bent, so bent FK poses could not survive a Snap FK to IK (the tip jumped ~0.4 m). Re-running `add_ik` on an existing rig removes the stale root constraint. Found by the visual test of the 0.6.0 cycle, verified in the live GUI against plain Blender chains.
+
 ### Tests
-- 52 tests green (4 new: IK/FK driver, FK->IK round-trip, pose library round-trip + blend, bone browser filter).
+- 53 tests green (4 new in this cycle: IK/FK driver, FK->IK round-trip, pose library round-trip + blend, bone browser filter; plus regression `test_snap_fk_to_ik_bent_pose` for the effector fix).
 
 ## [0.5.2] - 2026-11-22
 
