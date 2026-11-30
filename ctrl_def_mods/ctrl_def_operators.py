@@ -1824,19 +1824,53 @@ class CTRLDEF_OT_save_pose(Operator, ExportHelper):
             self.report({'ERROR'}, tr("msg.no_registered"))
             return {'CANCELLED'}
         ossa = {}
+        # Si legge la POSA VALUTATA (depsgraph), non la basis: con l'IK attivo
+        # la basis dei controller resta quella FK mentre la posa visiva e'
+        # guidata dal vincolo, e salvare la basis archivierebbe una posa
+        # vecchia. Dalla matrice valutata si ricostruisce la BASIS EQUIVALENTE
+        # (cioe' i valori che, caricati come rotation_euler/location,
+        # riproducono la posa visiva):
+        #   radice:  bone.matrix_local^-1 @ mat_eval
+        #   figlio:  rest_rel^-1 @ (parent_eval^-1 @ mat_eval)
+        # con rest_rel = parent.matrix_local^-1 @ bone.matrix_local
+        try:
+            dg = context.evaluated_depsgraph_get()
+            dg.update()
+            arm_eval = arm.evaluated_get(dg)
+        except Exception:
+            arm_eval = arm
         for nome in nomi:
             pb = arm.pose.bones.get(nome)
             if pb is None:
                 continue
-            # I controller generati usano rotazione XYZ: si salva l'euler.
-            # Se il bone e' in quaternioni lo si converte senza toccare il bone.
-            if getattr(pb, "rotation_mode", "XYZ") == "QUATERNION":
-                eul = pb.rotation_quaternion.to_euler("XYZ")
+            pb_eval = arm_eval.pose.bones.get(nome) if arm_eval != arm else None
+            if pb_eval is not None:
+                mat_eval = pb_eval.matrix
+                parent_bone = pb.bone.parent
+                if parent_bone is None:
+                    mat_basis = pb.bone.matrix_local.inverted() @ mat_eval
+                else:
+                    parent_eval = arm_eval.pose.bones.get(parent_bone.name)
+                    if parent_eval is not None:
+                        rest_rel = (parent_bone.matrix_local.inverted()
+                                    @ pb.bone.matrix_local)
+                        mat_basis = rest_rel.inverted() @ (
+                            parent_eval.matrix.inverted() @ mat_eval)
+                    else:
+                        mat_basis = pb.matrix_basis.copy()
+                eul = mat_basis.to_euler("XYZ")
+                loc_vis = mat_basis.translation.copy()
             else:
-                eul = pb.rotation_euler.copy()
+                # Fallback esplicito 4.2/5.2: nessuna valutazione disponibile,
+                # si salva la basis (comportamento storico).
+                if getattr(pb, "rotation_mode", "XYZ") == "QUATERNION":
+                    eul = pb.rotation_quaternion.to_euler("XYZ")
+                else:
+                    eul = pb.rotation_euler.copy()
+                loc_vis = pb.location.copy()
             ossa[nome] = {
                 "rot": [round(eul[i], 6) for i in range(3)],
-                "loc": [round(pb.location[i], 6) for i in range(3)],
+                "loc": [round(loc_vis[i], 6) for i in range(3)],
                 "scl": [round(pb.scale[i], 6) for i in range(3)],
             }
         contenuto = {"version": _addon_version(), "armature": arm.name,
