@@ -11,7 +11,7 @@ Progetto: .\ (questa cartella)
 CTRL_DEF\
    __init__.py      sorgente attiva (single file, bl_info 0.3.0, categoria Rigging)
    tests\           test headless
-   .opencode\       script runner
+   tools\           script runner e stati (INDEX.md, metrics.jsonl, verdict.txt)
    AGENTS.md        questo file
    README.md        documentazione
    .gitignore
@@ -39,18 +39,18 @@ Non creare file fuori da CTRL_DEF\.
 ## 3. CICLO DI VERIFICA
 | Cosa | Comando |
 |---|---|
-| test | powershell -NoProfile -ExecutionPolicy Bypass -File .opencode\scripts\gate.ps1 |
-| mappa | .opencode\INDEX.md (generato da verify.ps1) |
+| test | powershell -NoProfile -ExecutionPolicy Bypass -File tools\scripts\gate.ps1 |
+| mappa | tools\INDEX.md (generato da verify.ps1) |
 
 Nota: il probe UI sarà introdotto in Fase 5 (lo script non è ancora presente).
 
 Atteso: suite completa 100% verde (5 controlli e2e, compatibilità ACTD, preset), zero fallimenti.
 
 Il verdetto lo dà il codice: `gate.ps1` esegue `verify.ps1`, si auto-audita
-contro `.opencode\metrics.jsonl` e stampa una sola riga
+contro `tools\metrics.jsonl` e stampa una sola riga
 (`VERIFY_OK | passed=5 | failed=0 | ...` oppure `VERIFY_FAIL | reason=...`).
 Gli agenti riportano quella riga, non la compongono.
-Configurazione del progetto: `.opencode\verify.config.psd1`.
+Configurazione del progetto: `tools\verify.config.psd1`.
 
 ## 4. ROADMAP
 Piano a fasi verso **v0.2.0**: dettaglio completo in `docs\ROADMAP.md` (fonte di verità).
@@ -83,7 +83,7 @@ Regola: un modulo alla volta, con verifica `gate.ps1` a ogni fase.
   `docs/FEEDBACK.md`, verifica visivamente con `read` che GIF e screenshot siano dritti
   prima dell'upload, scrive con zero em-dash, pubblica via Chrome CDP con la regola
   Prepare & Hand-off. Permesso `edit: deny` su `*.py`.
-- **Skill globali** (in `~\.config\opencode\skills\`, una copia per tutti gli addon):
+- **Skill globali** (in `~\.agents\skills\`, una copia per tutti gli addon):
   `addon-publisher` (pubblicazione multi-canale: Blender Extensions, Blender Artists,
   Reddit), `browser-personale` (pilota il Chrome personale via CDP, porta 9222, login
   già attivi) e `blender-gui-capture` (screenshot PNG, crop della Sidebar IT/EN e GIF

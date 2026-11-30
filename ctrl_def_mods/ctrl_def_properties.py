@@ -104,6 +104,24 @@ def _on_preset_update(self, context):
     _apply_preset_values(self, self.preset)
 
 
+def _on_ik_fk_update(self, context):
+    """Propaga lo switch IK/FK sui target IK come custom property "ik_fk"
+    del pose bone (dominio pose: il driver la legge senza dependency cycle).
+    NIENTE update_tag qui dentro: in una callback creerebbe un ciclo.
+    """
+    if context is None or context.scene is None:
+        return
+    for obj in context.scene.objects:
+        if obj.type != 'ARMATURE':
+            continue
+        try:
+            for pb in obj.pose.bones:
+                if pb.name.startswith("IK_"):
+                    pb["ik_fk"] = float(self.ik_fk_switch)
+        except Exception:
+            pass
+
+
 # ===========================================================================
 # PropertyGroup impostazioni utente
 # ===========================================================================
@@ -186,4 +204,31 @@ class CTRLDEF_PG_settings(PropertyGroup):
             ("OBJECT", tr("space.object"), ""),
         ],
         default="WORLD")
+    # Switch IK/FK globale (0 = FK, 1 = IK): il driver su influence di ogni
+    # vincolo CTRL_DEF_IK la legge da qui (SINGLE_PROP su SCENE, niente
+    # update_tag nelle callback: creerebbe dependency cycle). Non entra in
+    # _SETTINGS_KEYS, quindi i preset utente salvati restano compatibili.
+    # Default 1.0 = IK attivo.
+    # Bone Browser (M4 v0.6.0): ricerca e filtro layer, solo lettura.
+    # Non entrano in _SETTINGS_KEYS, quindi i preset restano compatibili.
+    bone_filter: StringProperty(
+        name=tr("panel.bone_filter"), default="",
+        description=tr("tip.prop.bone_filter"))
+    bone_layer_filter: EnumProperty(
+        name=tr("panel.bone_layer"),
+        description=tr("tip.prop.bone_layer"),
+        items=[
+            ("ALL", tr("layer.all"), ""),
+            ("DEF", tr("layer.def"), ""),
+            ("MCH", tr("layer.mch"), ""),
+            ("ORG", tr("layer.org"), ""),
+            ("CTRL", tr("layer.ctrl"), ""),
+            ("IK", tr("layer.ik"), ""),
+            ("OTHER", tr("layer.other"), ""),
+        ],
+        default="ALL")
+    ik_fk_switch: FloatProperty(
+        name=tr("panel.ik_fk_switch"), default=1.0, min=0.0, max=1.0,
+        subtype='FACTOR', update=_on_ik_fk_update,
+        description=tr("tip.prop.ik_fk_switch"))
 
