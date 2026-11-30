@@ -2291,9 +2291,13 @@ def _ensure_ik_fk_driver(arm, pb, con):
         owner = con.id_data
         if owner is None:
             return
+        # Il percorso e' completo di pose bone: due catene diverse hanno
+        # entrambe un constraint "CTRL_DEF_IK" e il solo nome non basta a
+        # distinguere i driver (la seconda catena resterebbe senza).
+        percorso = 'pose.bones["%s"].constraints["%s"].influence' % (pb.name, con.name)
         if owner.animation_data is not None:
             for fc in owner.animation_data.drivers:
-                if fc.data_path.endswith('constraints["%s"].influence' % con.name):
+                if fc.data_path == percorso:
                     return
         sub = getattr(con, "subtarget", "")
         tb = arm.pose.bones.get(sub) if sub else None
@@ -2578,9 +2582,9 @@ class CTRLDEF_OT_apply_ik_fk(Operator):
                 continue
             prima = False
             if arm.animation_data is not None:
-                prima = any(
-                    fc.data_path.endswith('constraints["%s"].influence' % con.name)
-                    for fc in arm.animation_data.drivers)
+                percorso = 'pose.bones["%s"].constraints["%s"].influence' % (pb.name, con.name)
+                prima = any(fc.data_path == percorso
+                            for fc in arm.animation_data.drivers)
             _ensure_ik_fk_driver(arm, pb, con)
             if not prima:
                 n += 1

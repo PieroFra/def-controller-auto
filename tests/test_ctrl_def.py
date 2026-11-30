@@ -4386,6 +4386,67 @@ def test_ik_fk_switch_driver():
     assert n == 1, f"Driver influence duplicati dopo apply_ik_fk: {n}"
 
 
+def test_ik_fk_driver_due_catene():
+    # Regressione fix 0.6.0: il check di idempotenza confrontava solo il NOME
+    # del constraint (CTRL_DEF_IK e' identico su ogni catena), quindi con due
+    # catene IK la seconda restava SENZA driver e lo switch ik_fk_switch non
+    # la pilotava. Ogni catena deve avere il suo driver sul proprio pose bone.
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.parent = "CHAIN"
+    stg.ik_chain_length = 3
+    arm_obj, arm_data = _new_armature("RigDueIk")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _build_chain(arm_data)
+    # seconda catena: gamba lungo -Z con piede lungo +X
+    ebs = arm_data.edit_bones
+    leg = [("DEF_thigh.L", (0, 0.5, 0.0), (0, 0.5, -0.5)),
+           ("DEF_shin.L", (0, 0.5, -0.5), (0, 0.5, -1.0)),
+           ("DEF_foot.L", (0, 0.5, -1.0), (0.4, 0.5, -1.0))]
+    padre = None
+    for n, h, t in leg:
+        eb = ebs.new(n)
+        eb.head = Vector(h)
+        eb.tail = Vector(t)
+        eb.use_connect = False
+        if padre is not None:
+            eb.parent = padre
+        padre = eb
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(arm_obj, ("DEF_arm.L", "DEF_forearm.L", "DEF_hand.L",
+                             "DEF_thigh.L", "DEF_shin.L", "DEF_foot.L"))
+    res = bpy.ops.ctrl_def.generate()
+    assert res == {'FINISHED'}, f"generate fallito: {res}"
+    mod = _addon_module()
+    mod._ensure_armature_mode(bpy.context, arm_obj, 'POSE')
+    bpy.context.view_layer.update()
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("hand.L", "foot.L"), True)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.add_ik() == {'FINISHED'}, "add_ik fallito"
+    for tip in ("hand.L", "foot.L"):
+        con = arm_obj.pose.bones[tip].constraints.get("CTRL_DEF_IK")
+        assert con is not None, f"CTRL_DEF_IK assente su {tip}"
+    assert bpy.ops.ctrl_def.apply_ik_fk() == {'FINISHED'}, "apply_ik_fk fallito"
+    percorsi = {fc.data_path for fc in arm_obj.animation_data.drivers
+                if "influence" in fc.data_path}
+    attesi = {'pose.bones["hand.L"].constraints["CTRL_DEF_IK"].influence',
+              'pose.bones["foot.L"].constraints["CTRL_DEF_IK"].influence'}
+    assert percorsi == attesi, \
+        f"Driver attesi su entrambe le punte, trovati: {sorted(percorsi)}"
+    # idempotenza: ripetere non duplica
+    assert bpy.ops.ctrl_def.apply_ik_fk() == {'FINISHED'}
+    n = sum(1 for fc in arm_obj.animation_data.drivers if "influence" in fc.data_path)
+    assert n == 2, f"Driver duplicati dopo apply_ik_fk(2): {n}"
+    # lo switch pilota ENTRAMBI i target IK
+    stg.ik_fk_switch = 0.0
+    for tip in ("IK_hand.L", "IK_foot.L"):
+        pb_ik = arm_obj.pose.bones.get(tip)
+        assert pb_ik is not None, f"Target {tip} assente"
+        assert abs(float(pb_ik.get("ik_fk", 1.0))) < 1e-6, \
+            f"ik_fk non propagato a 0.0 su {tip}"
+
+
 def test_snap_fk_to_ik_roundtrip():
     # M2 ciclo v0.6.0: ctrl_def.snap_fk_to_ik sposta il target IK sulla punta
     # della catena posata in FK; dopo lo switch a IK la posa della punta resta
