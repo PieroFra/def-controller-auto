@@ -4645,6 +4645,85 @@ def test_pose_library_roundtrip():
         pass
 
 
+def test_pose_library_ik_visual():
+    # Regressione fix 0.6.0: con l'IK attivo la basis dei controller resta
+    # quella FK mentre la posa visiva e' guidata dal vincolo. save_pose deve
+    # archiviare la posa VALUTATA (visiva), non la basis: altrimenti chi posa
+    # in IK e salva si ritrova nel file una posa vecchia che non riproduce
+    # cio' che vedeva (punta a ~0.5 m dalla posa visiva).
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.parent = "CHAIN"
+    arm_obj, arm_data = _new_armature("RigPoseIk")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _build_chain(arm_data)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(arm_obj, ("DEF_arm.L", "DEF_forearm.L", "DEF_hand.L"))
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}, "generate fallito"
+    mod = _addon_module()
+    mod._ensure_armature_mode(bpy.context, arm_obj, 'POSE')
+    bpy.context.view_layer.update()
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("hand.L",), True)
+    stg.ik_chain_length = 3
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.add_ik() == {'FINISHED'}, "add_ik fallito"
+    assert bpy.ops.ctrl_def.apply_ik_fk() == {'FINISHED'}, "apply_ik_fk fallito"
+
+    def _switch(val):
+        stg.ik_fk_switch = val
+        arm_obj.update_tag()
+        bpy.context.view_layer.update()
+
+    def _punta_tail_world():
+        dg = bpy.context.evaluated_depsgraph_get()
+        dg.update()
+        arm_eval = arm_obj.evaluated_get(dg)
+        pb = arm_eval.pose.bones["hand.L"]
+        return arm_eval.matrix_world @ (pb.matrix @ Vector((0.0, pb.bone.length, 0.0)))
+
+    # Posazione del target IK: posa visiva piegata con basis ancora a zero
+    _switch(1.0)
+    pb_ik = arm_obj.pose.bones["IK_hand.L"]
+    pb_ik.location = (0.4, 0.1, -0.2)
+    bpy.context.view_layer.update()
+    punta_visiva = _punta_tail_world().copy()
+    pb_fore = arm_obj.pose.bones["forearm.L"]
+    pb_fore.rotation_mode = "XYZ"
+    assert abs(pb_fore.rotation_euler[0]) < 1e-9, \
+        "precondizione: basis FK ferma a zero durante l'IK"
+    assert (punta_visiva - Vector((0.0, 0.0, 2.2))).length > 0.1, \
+        "precondizione: la posa visiva IK e' piegata"
+
+    import os as _os
+    import tempfile as _tf
+    pose_path = _os.path.join(_tf.gettempdir(), "ctrl_def_pose_ik_visual.json")
+    assert bpy.ops.ctrl_def.save_pose(filepath=pose_path) == {'FINISHED'}, \
+        "save_pose fallito con IK attivo"
+    with open(pose_path, "r", encoding="utf-8") as f_in:
+        contenuto = json.load(f_in)
+    rot_forearm = contenuto["bones"]["forearm.L"]["rot"]
+    assert abs(rot_forearm[0]) > 1e-3, \
+        f"save_pose ha archiviato la basis stantia (rot={rot_forearm}) " \
+        "invece della posa visiva IK"
+
+    # Caricamento in FK: la posa visiva dell'IK deve tornare
+    _switch(0.0)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.load_pose(filepath=pose_path) == {'FINISHED'}, \
+        "load_pose fallito"
+    bpy.context.view_layer.update()
+    punta_caricata = _punta_tail_world()
+    delta = (punta_caricata - punta_visiva).length
+    assert delta < 1e-3, \
+        f"La pose library non riproduce la posa visiva IK: delta={delta:.6f} m"
+
+    try:
+        _os.remove(pose_path)
+    except OSError:
+        pass
+
+
 def test_bone_browser_filter():
     # M4 ciclo v0.6.0: Bone Browser, filtro puro su nome + layer. I bone nel
     # registro contano come CTRL anche con nome pulito (pipeline DEF->CTRL);

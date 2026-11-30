@@ -14,9 +14,10 @@ file. Il formato si basa su [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - IK chains now work as real chains: `add_ik` places the `CTRL_DEF_IK` constraint on the chain tip (Blender semantics: the IK chain is effector + ancestors). Until 0.5.2 the constraint sat on the root, where Blender sees a chain of one bone: the "IK" degenerated to a single root rotation and never bent, so bent FK poses could not survive a Snap FK to IK (the tip jumped ~0.4 m). Re-running `add_ik` on an existing rig removes the stale root constraint. Found by the visual test of the 0.6.0 cycle, verified in the live GUI against plain Blender chains.
 - `apply_ik_fk` now creates the IK/FK driver on every chain: the idempotency check compared only the constraint name (`CTRL_DEF_IK`, identical on every chain), so with two or more IK chains the second and later ones got no driver and the switch did not control them. Found by a multi-chain probe (two chains, 1 driver).
+- `save_pose` now archives the visual pose: with IK active the controllers' basis stays at the stale FK values while the visible pose is driven by the constraint, so the pose library saved a pose nobody could see (loading it back in FK moved the tip ~0.5 m). The pose is now read from the evaluated depsgraph and converted to the basis-equivalent values. Found by the hunt probe (pose saved during IK).
 
 ### Tests
-- 54 tests green (4 new in this cycle: IK/FK driver, FK->IK round-trip, pose library round-trip + blend, bone browser filter; plus regressions `test_snap_fk_to_ik_bent_pose` for the effector fix and `test_ik_fk_driver_due_catene` for the multi-chain driver fix).
+- 55 tests green (4 new in this cycle: IK/FK driver, FK->IK round-trip, pose library round-trip + blend, bone browser filter; plus regressions `test_snap_fk_to_ik_bent_pose`, `test_ik_fk_driver_due_catene` and `test_pose_library_ik_visual`).
 
 ## [0.5.2] - 2026-11-22
 
