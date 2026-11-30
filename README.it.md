@@ -4,19 +4,19 @@
 
 [![Blender](https://img.shields.io/badge/Blender-4.2%20LTS%20%E2%80%94%205.2%2B-blueviolet)](https://www.blender.org)
 [![Category](https://img.shields.io/badge/Category-Rigging-orange)](https://extensions.blender.org/)
-[![Version](https://img.shields.io/badge/version-0.5.2-brightgreen)](https://github.com/PieroFra/def-controller-auto/releases)
+[![Version](https://img.shields.io/badge/version-0.6.0-brightgreen)](https://github.com/PieroFra/def-controller-auto/releases)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue)](LICENSE)
 [![Blender Extensions](https://img.shields.io/badge/Blender_Extensions-ctrl--def-orange?logo=blender)](https://extensions.blender.org/add-ons/ctrl-def/)
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/PieroFra/badge.svg)](https://hub.xerj.org/contributors/PieroFra)
 [![Downloads](https://img.shields.io/github/downloads/PieroFra/def-controller-auto/total?label=downloads)](https://github.com/PieroFra/def-controller-auto/releases)
 
-Genera in un click bone controller tracciati, colorati e dotati di **custom shape condivise** a partire dalla catena di deformazione (`DEF_`): **Auto Rig Layers** (`v0.5.2`). Pipeline di rigging multi-livello (`DEF -> ORG -> MCH -> CTRL` e varianti) con livelli intermedi `ORG`/`MCH` automatici e auto-nascosti, target IK allineati a `+Y` mondo con pole automatico, package modulare `ctrl_def_mods\` e sinergia 1-click con **A.C.T.D.** (Auto Copy Transforms DEF), con zero Dependency Cycle.
+Genera in un click bone controller tracciati, colorati e dotati di **custom shape condivise** a partire dalla catena di deformazione (`DEF_`): **Auto Rig Layers** (`v0.6.0`). Pipeline di rigging multi-livello (`DEF -> ORG -> MCH -> CTRL` e varianti) con livelli intermedi `ORG`/`MCH` automatici e auto-nascosti, target IK allineati a `+Y` mondo con pole automatico, package modulare `ctrl_def_mods\` e sinergia 1-click con **A.C.T.D.** (Auto Copy Transforms DEF), con zero Dependency Cycle.
 
 | | |
 |---|---|
 | **Compatibilità** | **Blender 4.2 LTS - 5.2+** |
 | **Categoria** | **Rigging** |
-| **Versione** | **0.5.2** |
+| **Versione** | **0.6.0** |
 | **Autore** | **Pierfrancesco Diodato** |
 | **Tipo** | Add-on (ZIP installabile o cartella) |
 | **Licenza** | GPL-3.0-or-later |
@@ -77,14 +77,14 @@ Genera in un click bone controller tracciati, colorati e dotati di **custom shap
 
 ---
 
-## 📸 Video Demo (v0.5.2)
+## 📸 Video Demo (v0.6.0)
 
 | Video | Formato | Contenuto |
 |---|---|---|
 | `CTRL_DEF_v0.5_trailer_v2_16x9.mp4` | 1920x1080 (16:9), 44 s, senza audio | [Trailer 16:9](https://github.com/PieroFra/def-controller-auto/releases/download/v0.5.1/CTRL_DEF_v0.5_trailer_v2_16x9.mp4) |
 | `CTRL_DEF_v0.5_short_v2_9x16.mp4` | 1080x1920 (9:16), 37 s, con voiceover | [Short 9:16](https://github.com/PieroFra/def-controller-auto/releases/download/v0.5.1/CTRL_DEF_v0.5_short_v2_9x16.mp4) |
 
-Entrambi i file sono allegati alla [release GitHub](https://github.com/PieroFra/def-controller-auto/releases/tag/v0.5.2).
+Entrambi i file sono allegati alla [release GitHub](https://github.com/PieroFra/def-controller-auto/releases/tag/v0.6.0).
 
 ---
 
@@ -150,10 +150,10 @@ I runner stampano il verdetto della suite: `VERDETTO: OK passati=<n> falliti=0 t
 
 ## 📦 Creazione dello ZIP Installabile
 
-Il pacchetto installabile per `v0.5.2` è il **package modulare**: il monolite generato più la cartella dei moduli `ctrl_def_mods\`, senza cartella contenitrice:
+Il pacchetto installabile per `v0.6.0` è il **package modulare**: il monolite generato più la cartella dei moduli `ctrl_def_mods\`, senza cartella contenitrice:
 
 ```
-ctrl_def-0.5.2.zip
+ctrl_def-0.6.0.zip
 ├── __init__.py              (monolite generato)
 ├── blender_manifest.toml
 ├── README.md
@@ -172,7 +172,7 @@ ctrl_def-0.5.2.zip
 
 Lo ZIP di release contiene tra i readme solo la versione inglese `README.md` (quella italiana vive nel repository); ogni archivio è accompagnato dal relativo file `.sha256` in `dist\`.
 
-**In alternativa:** scarica direttamente [`ctrl_def-0.5.2.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v0.5.2/ctrl_def-0.5.2.zip) (con file `.sha256` di verifica) dalla [release v0.5.2](https://github.com/PieroFra/def-controller-auto/releases/tag/v0.5.2). L'installazione da **Blender Extensions** resta la via consigliata.
+**In alternativa:** scarica direttamente [`ctrl_def-0.6.0.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v0.6.0/ctrl_def-0.6.0.zip) (con file `.sha256` di verifica) dalla [release v0.6.0](https://github.com/PieroFra/def-controller-auto/releases/tag/v0.6.0). L'installazione da **Blender Extensions** resta la via consigliata.
 
 **Pagina ufficiale su Blender Extensions:** <https://extensions.blender.org/add-ons/ctrl-def/>. L'estensione è approvata e installabile direttamente da Blender 4.2+: *Modifica > Preferenze > Ottieni estensioni*, cerca **"DEF Controller Auto"** e clicca *Installa*.
 
@@ -204,7 +204,7 @@ Tutti gli id operazione vivono nel namespace `ctrl_def.*` e sono raggiungibili a
 
 ---
 
-## ⚠️ Limitazioni Note e Roadmap (post `v0.5.2`)
+## ⚠️ Limitazioni Note e Roadmap (post `v0.6.0`)
 
 - I workflow supportano le catene **FK**; l'IK è coperto dal target rapido su catene di 2‑3 controller (`ctrl_def.add_ik`), mentre lo **switch automatico IK/FK** è previsto per `v2`.
 - I widget si appoggiano all'estensione opzionale **Bone Widget** (il pannello offre il link diretto di installazione): nessuna libreria di widget integrata.

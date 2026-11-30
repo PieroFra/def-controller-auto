@@ -6,7 +6,7 @@ import re
 import sys
 
 import bpy
-from bpy.props import EnumProperty, StringProperty
+from bpy.props import EnumProperty, FloatProperty, StringProperty
 from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 from mathutils import Matrix, Vector
@@ -1770,6 +1770,197 @@ class CTRLDEF_OT_load_preset(Operator, ImportHelper):
 
 
 # ===========================================================================
+# Pose Library CTRL (M3 ciclo v0.6.0)
+# ===========================================================================
+def _pose_library_bones(arm, data):
+    """Bone da salvare: i controller selezionati in Pose Mode, altrimenti
+    tutti quelli registrati. Solo nomi presenti nel registro: la pose library
+    non tocca mai bone non generati da CTRL_DEF."""
+    if not isinstance(data, dict) or not data:
+        return []
+    nomi = []
+    if arm.mode == 'POSE':
+        for pb in arm.pose.bones:
+            if pb.name in data:
+                try:
+                    if _pose_bone_selected(pb):
+                        nomi.append(pb.name)
+                except Exception:
+                    pass
+    if not nomi:
+        nomi = [nome for nome in data if arm.pose.bones.get(nome) is not None]
+    return sorted(set(nomi))
+
+
+class CTRLDEF_OT_save_pose(Operator, ExportHelper):
+    """Salva in JSON la posa dei controller CTRL (rot/loc/scale, frame-agnostic)."""
+    bl_idname = "ctrl_def.save_pose"
+    bl_label = tr("op.save_pose")
+    bl_options = {'REGISTER'}
+
+    @classmethod
+    def description(cls, context, properties):
+        return tr("tip.op.save_pose")
+
+    filename_ext = ".json"
+    filter_glob: StringProperty(default="*.json", options={'HIDDEN'})
+
+    def invoke(self, context, event):
+        self.filepath = "//ctrl_def_pose.json"
+        return super().invoke(context, event)
+
+    def execute(self, context):
+        arm = _resolve_armature(context)
+        if arm is None:
+            self.report({'ERROR'}, tr("msg.no_armature"))
+            return {'CANCELLED'}
+        try:
+            _prune_registry(arm)
+        except Exception:
+            pass
+        data = _read_registry(arm)
+        nomi = _pose_library_bones(arm, data)
+        if not nomi:
+            self.report({'ERROR'}, tr("msg.no_registered"))
+            return {'CANCELLED'}
+        ossa = {}
+        # Si legge la POSA VALUTATA (depsgraph), non la basis: con l'IK attivo
+        # la basis dei controller resta quella FK mentre la posa visiva e'
+        # guidata dal vincolo, e salvare la basis archivierebbe una posa
+        # vecchia. Dalla matrice valutata si ricostruisce la BASIS EQUIVALENTE
+        # (cioe' i valori che, caricati come rotation_euler/location,
+        # riproducono la posa visiva):
+        #   radice:  bone.matrix_local^-1 @ mat_eval
+        #   figlio:  rest_rel^-1 @ (parent_eval^-1 @ mat_eval)
+        # con rest_rel = parent.matrix_local^-1 @ bone.matrix_local
+        try:
+            dg = context.evaluated_depsgraph_get()
+            dg.update()
+            arm_eval = arm.evaluated_get(dg)
+        except Exception:
+            arm_eval = arm
+        for nome in nomi:
+            pb = arm.pose.bones.get(nome)
+            if pb is None:
+                continue
+            pb_eval = arm_eval.pose.bones.get(nome) if arm_eval != arm else None
+            if pb_eval is not None:
+                mat_eval = pb_eval.matrix
+                parent_bone = pb.bone.parent
+                if parent_bone is None:
+                    mat_basis = pb.bone.matrix_local.inverted() @ mat_eval
+                else:
+                    parent_eval = arm_eval.pose.bones.get(parent_bone.name)
+                    if parent_eval is not None:
+                        rest_rel = (parent_bone.matrix_local.inverted()
+                                    @ pb.bone.matrix_local)
+                        mat_basis = rest_rel.inverted() @ (
+                            parent_eval.matrix.inverted() @ mat_eval)
+                    else:
+                        mat_basis = pb.matrix_basis.copy()
+                eul = mat_basis.to_euler("XYZ")
+                loc_vis = mat_basis.translation.copy()
+            else:
+                # Fallback esplicito 4.2/5.2: nessuna valutazione disponibile,
+                # si salva la basis (comportamento storico).
+                if getattr(pb, "rotation_mode", "XYZ") == "QUATERNION":
+                    eul = pb.rotation_quaternion.to_euler("XYZ")
+                else:
+                    eul = pb.rotation_euler.copy()
+                loc_vis = pb.location.copy()
+            ossa[nome] = {
+                "rot": [round(eul[i], 6) for i in range(3)],
+                "loc": [round(loc_vis[i], 6) for i in range(3)],
+                "scl": [round(pb.scale[i], 6) for i in range(3)],
+            }
+        contenuto = {"version": _addon_version(), "armature": arm.name,
+                     "bones": ossa}
+        try:
+            with open(self.filepath, "w", encoding="utf-8") as file_out:
+                json.dump(contenuto, file_out, indent=2, ensure_ascii=False)
+        except (OSError, TypeError) as exc:
+            self.report({'ERROR'}, tr("msg.export_failed") + ": " + str(exc))
+            return {'CANCELLED'}
+        self.report({'INFO'}, tr("msg.exported") + ": " + self.filepath)
+        return {'FINISHED'}
+
+
+class CTRLDEF_OT_load_pose(Operator, ImportHelper):
+    """Carica una posa salvata sui controller CTRL, con blend opzionale."""
+    bl_idname = "ctrl_def.load_pose"
+    bl_label = tr("op.load_pose")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def description(cls, context, properties):
+        return tr("tip.op.load_pose")
+
+    filename_ext = ".json"
+    filter_glob: StringProperty(default="*.json", options={'HIDDEN'})
+
+    # 1.0 = posa piena; 0.5 = meta' tra la posa corrente e quella salvata
+    factor: FloatProperty(
+        name=tr("panel.pose_blend"), default=1.0, min=0.0, max=1.0,
+        subtype='FACTOR',
+        description=tr("tip.prop.pose_blend"))
+
+    def invoke(self, context, event):
+        self.filepath = "//ctrl_def_pose.json"
+        return super().invoke(context, event)
+
+    def execute(self, context):
+        arm = _resolve_armature(context)
+        if arm is None:
+            self.report({'ERROR'}, tr("msg.no_armature"))
+            return {'CANCELLED'}
+        try:
+            with open(self.filepath, "r", encoding="utf-8") as file_in:
+                valori = json.load(file_in)
+        except (OSError, ValueError) as exc:
+            self.report({'WARNING'}, tr("msg.export_failed") + ": " + str(exc))
+            return {'CANCELLED'}
+        ossa = valori.get("bones") if isinstance(valori, dict) else None
+        if not isinstance(ossa, dict) or not ossa:
+            self.report({'ERROR'}, tr("msg.export_failed") + ": " + self.filepath)
+            return {'CANCELLED'}
+        f = max(0.0, min(1.0, float(self.factor)))
+        applicati = 0
+        for nome, voce in ossa.items():
+            pb = arm.pose.bones.get(nome)
+            if pb is None or not isinstance(voce, dict):
+                continue
+            if getattr(pb, "rotation_mode", "XYZ") == "QUATERNION":
+                try:
+                    eul_cur = pb.rotation_quaternion.to_euler("XYZ")
+                except Exception:
+                    eul_cur = pb.rotation_euler.copy()
+            else:
+                eul_cur = pb.rotation_euler.copy()
+            rot = voce.get("rot")
+            loc = voce.get("loc")
+            scl = voce.get("scl")
+            if isinstance(rot, list) and len(rot) == 3:
+                if getattr(pb, "rotation_mode", "XYZ") == "QUATERNION":
+                    # Fallback esplicito 4.2/5.2: si riporta il bone in XYZ
+                    pb.rotation_mode = "XYZ"
+                pb.rotation_euler = tuple(
+                    eul_cur[i] + (float(rot[i]) - eul_cur[i]) * f for i in range(3))
+                applicati += 1
+            if isinstance(loc, list) and len(loc) == 3:
+                pb.location = tuple(
+                    pb.location[i] + (float(loc[i]) - pb.location[i]) * f
+                    for i in range(3))
+            if isinstance(scl, list) and len(scl) == 3:
+                pb.scale = tuple(
+                    pb.scale[i] + (float(scl[i]) - pb.scale[i]) * f
+                    for i in range(3))
+        context.view_layer.update()
+        self.report({'INFO'}, tr("msg.loaded") + ": " + self.filepath
+                    + " (" + str(applicati) + ")")
+        return {'FINISHED'}
+
+
+# ===========================================================================
 # Target IK rapido sui controller selezionati (Fase E)
 # ===========================================================================
 def _pose_bone_selected(pbone):
@@ -2088,9 +2279,22 @@ def _add_ik_target_chain(arm, bcoll_name, chain, pole=False, align_world_y=True,
         bcoll_ik.assign(ebone)
         creati += 1
     bpy.ops.object.mode_set(mode='OBJECT')
-    pbone = arm.pose.bones.get(chain[0])
+    # Il constraint IK va sul bone di PUNTA (effector): la catena di Blender
+    # e' effector + antenati, quindi chain_count = len(chain) copre esattamente
+    # i controller. Sulla radice il solver vedrebbe solo se stesso (nessun
+    # antenato sopra la radice) e l'IK degenererebbe in una rotazione sola
+    # della radice, senza piegare mai la catena.
+    pbone = arm.pose.bones.get(chain[-1])
     if pbone is None:
         return creati
+    # Rig generati fino alla 0.5.2 hanno il constraint sulla radice: si
+    # rimuove, cosi' rieseguire add_ik su un rig esistente lo aggiorna
+    # senza lasciare due IK in conflitto.
+    pb_root = arm.pose.bones.get(chain[0])
+    if pb_root is not None and pb_root is not pbone:
+        old_con = pb_root.constraints.get("CTRL_DEF_IK")
+        if old_con is not None:
+            pb_root.constraints.remove(old_con)
     con = pbone.constraints.get("CTRL_DEF_IK")
     if con is not None and con.type != 'IK':
         pbone.constraints.remove(con)
@@ -2105,7 +2309,56 @@ def _add_ik_target_chain(arm, bcoll_name, chain, pole=False, align_world_y=True,
     if pole:
         con.pole_target = arm
         con.pole_subtarget = "IK_" + chain[-1] + "_pole"
+    # NIENTE driver automatico qui: lo switch IK/FK resta opt-in con
+    # ctrl_def.apply_ik_fk (niente driver a sorpresa sui rig esistenti).
     return creati
+
+
+def _ensure_ik_fk_driver(arm, pb, con):
+    """Driver su influence del vincolo IK: legge la custom property "ik_fk"
+    del pose bone target IK (dominio pose, niente dependency cycle).
+
+    Il data_path della FCurve contiene "influence", quindi il check 2.6 del
+    Rig Score ("influence pilotata da switch") passa a verde. Idempotente.
+    """
+    try:
+        owner = con.id_data
+        if owner is None:
+            return
+        # Il percorso e' completo di pose bone: due catene diverse hanno
+        # entrambe un constraint "CTRL_DEF_IK" e il solo nome non basta a
+        # distinguere i driver (la seconda catena resterebbe senza).
+        percorso = 'pose.bones["%s"].constraints["%s"].influence' % (pb.name, con.name)
+        if owner.animation_data is not None:
+            for fc in owner.animation_data.drivers:
+                if fc.data_path == percorso:
+                    return
+        sub = getattr(con, "subtarget", "")
+        tb = arm.pose.bones.get(sub) if sub else None
+        if tb is None:
+            return
+        if "ik_fk" not in tb:
+            default = 1.0
+            try:
+                scena = bpy.context.scene
+                if scena is not None and hasattr(scena, "ctrl_def_settings"):
+                    default = float(getattr(scena.ctrl_def_settings, "ik_fk_switch", 1.0))
+            except Exception:
+                pass
+            tb["ik_fk"] = default
+        fc = con.driver_add("influence")
+        drv = fc.driver
+        drv.type = 'SCRIPTED'
+        var = drv.variables.new()
+        var.name = "ikfk"
+        var.type = 'SINGLE_PROP'
+        var.targets[0].id_type = 'OBJECT'
+        var.targets[0].id = owner
+        var.targets[0].data_path = 'pose.bones["%s"]["ik_fk"]' % sub
+        drv.expression = "ikfk"
+    except Exception:
+        # Fallback esplicito: niente driver, influence resta manuale (4.2/5.2)
+        pass
 
 
 class CTRLDEF_OT_add_ik(Operator):
@@ -2189,6 +2442,7 @@ class CTRLDEF_OT_add_ik(Operator):
             _ensure_armature_mode(context, arm, 'OBJECT')
         self.report({'INFO'}, tr("msg.ik_created") + ": " + str(creati))
         return {'FINISHED'}
+
 
 
 class CTRLDEF_OT_set_ik_target_space(Operator):
@@ -2337,6 +2591,43 @@ class CTRLDEF_OT_set_ik_target_space(Operator):
         return {'FINISHED'}
 
 
+
+class CTRLDEF_OT_apply_ik_fk(Operator):
+    """Aggiunge il driver dello switch IK/FK a tutti i vincoli IK esistenti."""
+    bl_idname = "ctrl_def.apply_ik_fk"
+    bl_label = tr("op.apply_ik_fk")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def description(cls, context, properties):
+        return tr("tip.op.apply_ik_fk")
+
+    def execute(self, context):
+        arm = context.active_object
+        if arm is None or arm.type != "ARMATURE":
+            self.report({'ERROR'}, tr("msg.no_armature"))
+            return {'CANCELLED'}
+        _ensure_armature_mode(context, arm, 'POSE')
+        context.view_layer.update()
+        n = 0
+        for pb in arm.pose.bones:
+            con = pb.constraints.get("CTRL_DEF_IK")
+            if con is None or getattr(con, "type", "") != 'IK':
+                continue
+            prima = False
+            if arm.animation_data is not None:
+                percorso = 'pose.bones["%s"].constraints["%s"].influence' % (pb.name, con.name)
+                prima = any(fc.data_path == percorso
+                            for fc in arm.animation_data.drivers)
+            _ensure_ik_fk_driver(arm, pb, con)
+            if not prima:
+                n += 1
+        context.view_layer.update()
+        _ensure_armature_mode(context, arm, 'OBJECT')
+        self.report({'INFO'}, tr("msg.ik_fk_applied") + ": " + str(n))
+        return {'FINISHED'}
+
+
 class CTRLDEF_OT_create_widget(Operator):
     bl_idname = "ctrl_def.create_widget"
     bl_label = tr("op.bw_create")
@@ -2398,6 +2689,26 @@ def _collect_ik_chains(arm, data):
             chain_count = 8
         if pb.name not in data:
             continue
+        # Semantica effector (0.6.0+): il constraint sta sulla punta e la
+        # catena Blender sale verso i padri. Si ricostruisce radice-prima.
+        antenati = []
+        cur = pb
+        for _ in range(chain_count - 1):
+            par = cur.parent
+            if par is None:
+                break
+            if par.name not in data or par.name.startswith("IK_"):
+                break
+            antenati.append(par.name)
+            cur = par
+        if antenati:
+            chain = list(reversed(antenati)) + [pb.name]
+            if tuple(chain) not in seen:
+                seen.add(tuple(chain))
+                chains.append(chain)
+            continue
+        # Legacy (<= 0.5.2): constraint sulla radice, la catena scende nei
+        # figli come prima.
         chain = [pb.name]
         current = pb
         for _ in range(chain_count - 1):
@@ -2428,13 +2739,16 @@ def _collect_ik_chains(arm, data):
             for catena in _selected_ctrl_chains(arm):
                 if not catena:
                     continue
-                first_pb = arm.pose.bones.get(catena[0])
-                if first_pb is None:
+                primi = [arm.pose.bones.get(catena[0])]
+                if len(catena) > 1 and catena[-1] != catena[0]:
+                    primi.append(arm.pose.bones.get(catena[-1]))
+                if not any(pb_c is not None
+                           and pb_c.constraints.get("CTRL_DEF_IK") is not None
+                           for pb_c in primi):
                     continue
-                if first_pb.constraints.get("CTRL_DEF_IK") is not None:
-                    if tuple(catena) not in seen:
-                        seen.add(tuple(catena))
-                        chains.append(list(catena))
+                if tuple(catena) not in seen:
+                    seen.add(tuple(catena))
+                    chains.append(list(catena))
         except Exception:
             pass
     return chains
@@ -2510,6 +2824,139 @@ class CTRLDEF_OT_snap_ik_to_fk(Operator):
                     basis = rest_local.inverted() @ pm.inverted() @ target
                 pb.matrix_basis = basis
                 total += 1
+        context.view_layer.update()
+        try:
+            dg2 = context.evaluated_depsgraph_get()
+            dg2.update()
+        except Exception:
+            pass
+        self.report({'INFO'}, tr("msg.ik_created") + ": " + str(total))
+        return {'FINISHED'}
+
+
+class CTRLDEF_OT_snap_fk_to_ik(Operator):
+    """Sposta il target IK (e il pole) sulla punta della catena posata in FK."""
+    bl_idname = "ctrl_def.snap_fk_to_ik"
+    bl_label = tr("op.snap_fk_to_ik")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def description(cls, context, properties):
+        return tr("tip.op.snap_fk_to_ik")
+
+    def execute(self, context):
+        arm = context.active_object
+        if arm is None or arm.type != "ARMATURE":
+            self.report({'ERROR'}, tr("msg.no_armature"))
+            return {'CANCELLED'}
+        _ensure_armature_mode(context, arm, 'POSE')
+        try:
+            _prune_registry(arm)
+        except Exception:
+            pass
+        data = _read_registry(arm)
+        if not data:
+            self.report({'ERROR'}, tr("msg.no_registered"))
+            return {'CANCELLED'}
+        chains = _collect_ik_chains(arm, data)
+        if not chains:
+            self.report({'ERROR'}, tr("msg.no_ik_chain"))
+            return {'CANCELLED'}
+        mutati = []
+        for chain in chains:
+            # Il constraint IK sta sulla punta (0.6.0+); sui rig legacy
+            # (<= 0.5.2) sta sulla radice: si cerca lungo tutta la catena.
+            con = None
+            for nome_con in chain:
+                pb_con = arm.pose.bones.get(nome_con)
+                if pb_con is None:
+                    continue
+                cand = pb_con.constraints.get("CTRL_DEF_IK")
+                if cand is not None and getattr(cand, "type", "") == 'IK':
+                    con = cand
+                    break
+            if con is None:
+                continue
+            mutati.append((chain, con))
+        if not mutati:
+            self.report({'ERROR'}, tr("msg.no_ik_chain"))
+            return {'CANCELLED'}
+        # Fase 1: muta i vincoli IK, valuta la posa FK corrente della punta.
+        for _, con in mutati:
+            try:
+                con.mute = True
+            except Exception:
+                pass
+        context.view_layer.update()
+        try:
+            dg = context.evaluated_depsgraph_get()
+            dg.update()
+            arm_eval = arm.evaluated_get(dg)
+        except Exception:
+            arm_eval = arm
+
+        def _sposta_target(nome_sub, punto_pose):
+            """Sposta la head del bone target nel punto (spazio posa/armatura).
+
+            I target IK creati da add_ik sono senza parent, quindi il pattern
+            gia' usato da set_ik_target_space (basis = rest^-1 @ pose_desiderata)
+            e' esatto: l'orientamento del target resta quello attuale, cambia
+            solo la posizione della head.
+            """
+            tb = arm.pose.bones.get(nome_sub)
+            bone = arm.data.bones.get(nome_sub)
+            if tb is None or bone is None:
+                return False
+            cur = None
+            try:
+                cur = arm_eval.pose.bones[nome_sub].matrix.copy()
+            except Exception:
+                cur = tb.matrix.copy()
+            spostata = Matrix.Translation(punto_pose - cur.translation) @ cur
+            tb.matrix_basis = bone.matrix_local.inverted() @ spostata
+            return True
+
+        total = 0
+        for chain, con in mutati:
+            tip_name = chain[-1]
+            pb_tip_eval = arm_eval.pose.bones.get(tip_name)
+            pb_tip = arm.pose.bones.get(tip_name)
+            if pb_tip_eval is None or pb_tip is None:
+                continue
+            # Il constraint mira la head del subtarget: il punto di mira e' la
+            # tail della punta della catena (come in _add_ik_target_chain).
+            lunghezza = pb_tip.bone.length
+            punta = (pb_tip_eval.matrix @ Vector((0.0, max(lunghezza, 1e-6), 0.0)))
+            if _sposta_target(getattr(con, "subtarget", ""), punta):
+                total += 1
+            # Pole: riproiettato lungo il piano di piega della posa FK, stessa
+            # distanza dallo snodo. Se la catena e' dritta si lascia dov'e'.
+            pole_sub = getattr(con, "pole_subtarget", "")
+            if pole_sub and len(chain) >= 2:
+                pb_mid_eval = arm_eval.pose.bones.get(chain[1])
+                pb_base_eval = arm_eval.pose.bones.get(chain[0])
+                if pb_mid_eval is not None and pb_base_eval is not None:
+                    base_h = pb_base_eval.matrix.translation
+                    mid_h = pb_mid_eval.matrix.translation
+                    asse = punta - base_h
+                    if asse.length_squared > 1e-10:
+                        t = (mid_h - base_h).dot(asse) / asse.length_squared
+                        proj = base_h + asse * t
+                        piega = mid_h - proj
+                        if piega.length > 1e-6:
+                            pb_pole_eval = arm_eval.pose.bones.get(pole_sub)
+                            pb_pole = arm.pose.bones.get(pole_sub)
+                            if pb_pole_eval is not None and pb_pole is not None:
+                                dist = (pb_pole_eval.matrix.translation - mid_h).length
+                                if dist < 1e-4:
+                                    dist = max(0.25, 1.5 * max(pb_mid_eval.bone.length, 0.1))
+                                _sposta_target(pole_sub, mid_h + piega.normalized() * dist)
+        # Fase 2: riattiva i vincoli e rivaluta.
+        for _, con in mutati:
+            try:
+                con.mute = False
+            except Exception:
+                pass
         context.view_layer.update()
         try:
             dg2 = context.evaluated_depsgraph_get()
@@ -2805,12 +3252,15 @@ class CTRLDEF_OT_bake_ik_to_fk(Operator):
             for chain in chains:
                 if not chain:
                     continue
-                first_name = chain[0]
-                pb = arm.pose.bones.get(first_name)
-                if pb is None:
-                    continue
-                con = pb.constraints.get("CTRL_DEF_IK")
-                if con is not None:
+                # Il constraint sta sulla punta (0.6.0+), sulla radice nei rig
+                # legacy (<= 0.5.2): si cerca lungo tutta la catena.
+                for nome_con in chain:
+                    pb = arm.pose.bones.get(nome_con)
+                    if pb is None:
+                        continue
+                    con = pb.constraints.get("CTRL_DEF_IK")
+                    if con is None:
+                        continue
                     try:
                         pb.constraints.remove(con)
                     except Exception:

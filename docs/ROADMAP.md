@@ -306,3 +306,64 @@ pipeline multi-layer e pulizia dei datablock Mesh orfani dei widget.
 - Azione principale (post Modulo A, probe flagged=0): dare enfasi visiva e
   separazione al pulsante primario (box dedicato o separatore) per orientare
   i neofiti, senza aggiungere controlli.
+
+---
+
+## Ciclo v0.6.0 — IK/FK completo, pose library e UX di ricerca
+
+**PREMESSA (verificata il 2026-11-29).** Siamo a **0.5.2** (bl_info e
+`blender_manifest.toml` allineati), ultima release GitHub `v0.5.2`
+(2026-11-22), estensione live e Approved su Blender Extensions (`ctrl-def`,
+890 download al 2026-11-29), 0 issue aperte su GitHub, nessun feedback
+tecnico in sospeso in `docs/FEEDBACK.md`. Baseline gate:
+`VERIFY_OK | passed=48 | failed=0 | diff=0 | build=IN_SYNC`
+(run `20261129205112-33de7502`). Il ciclo 0.6 e' quindi auto-definito per
+differenziazione (CloudRig / Auto-Rig Pro): stessa catena di montaggio del
+ciclo 0.5.0, un modulo alla volta, gate a tag univoco, nessun commit
+intermedi, release unica finale a fine ciclo.
+
+Gap trovati leggendo il codice: `ctrl_def.snap_ik_to_fk` esiste ma manca lo
+**switch IK/FK** (il Rig Score lo richiede: check "influence non pilotata da
+switch", `ctrl_def_operators.py` ~riga 990) e manca lo **snap inverso
+FK→IK**; manca una **pose library** per l'handoff animatore; il pannello non
+ha filtro di ricerca sui bone.
+
+### Moduli in ordine
+
+- **M1 — IK/FK Switch pilotato (CHIUSA, gate `m1-ikfk-g3`, suite 49/49, probe UI flagged=0 IT/EN).** Implementato come: proprieta' `ik_fk_switch` (0=FK, 1=IK, default 1) su `CTRLDEF_PG_settings` (fuori `_SETTINGS_KEYS`, preset compatibili); operatore opt-in `ctrl_def.apply_ik_fk` che aggiunge a ogni vincolo CTRL_DEF_IK un driver su `influence` che legge la custom property `ik_fk` del pose bone target IK (dominio pose, niente dependency cycle: scartate sia la variabile SCENE sia la custom property sull'oggetto armatura, entrambe creano cicli in headless); callback `_on_ik_fk_update` che propaga lo switch sui target IK senza `update_tag`. Il check 2.6 del Rig Score passa a OK sui vincoli pilotati. Slider + pulsante nel riquadro IK del pannello.
+- **M1bis — storico.** Proprieta' `ik_fk_switch`
+  (`FloatProperty` 0..1, default 1.0 = IK) su `CTRLDEF_PG_settings` +
+  custom property sul target `IK_*` per catena; driver su
+  `constraint.influence` del vincolo IK registrato, in modo che lo switch
+  sia reversibile e bake-abile. L'icona del target IK cambia stato via
+  `hide_viewport`/`hide_set` speculare. Etichette IT/EN (`_items_*` incluse).
+  **Verifica:** test headless (driver presente, influence = switch,
+  inversione 0/1, persistenza su save/load) + gate a tag univoco; il check
+  Rig Score "influence pilotata da switch" passa a verde.
+- **M2 — Snap FK→IK (CHIUSA, gate `m2-snapfk-g1`, suite 50/50, probe UI flagged=0 IT/EN).** Operatore `ctrl_def.snap_fk_to_ik`: muta i vincoli CTRL_DEF_IK, valuta la posa FK corrente, sposta la head del target IK sulla tail della punta della catena (pattern basis = rest^-1 @ pose gia' usato da set_ik_target_space, esatto per i target senza parent di add_ik) e riproietta il POLE lungo il piano di piega della posa FK mantenendo la distanza dallo snodo. Bottone accanto a Snap IK→FK nel riquadro IK. Test di round-trip: posa FK -> snap -> switch a IK, la punta resta sulla posizione FK (delta < 1e-3 m).
+- **M2bis — storico.** Snap FK→IK (`ctrl_def.snap_fk_to_ik`). Inverso di
+  `snap_ik_to_fk`: legge la posa FK corrente della catena (matrice world
+  valutata del tip) e sposta `IK_*` (e `POLE_*` se presente) sulla geometria
+  FK, con roll preservato. **Verifica:** test headless (round-trip
+  IK→FK→IK stabile sul frame attivo) + gate a tag univoco.
+- **M3 — Pose Library CTRL (CHIUSA, gate `m3-poselib-g1`, suite 51/51, probe UI flagged=0 IT/EN).** Operatori `ctrl_def.save_pose` (ExportHelper JSON: rot/loc/scale per bone, frame-agnostic, con conversione dai quaternioni al salvataggio) e `ctrl_def.load_pose` (ImportHelper con `factor` 0..1 = blend lineare verso la posa salvata, riporto in XYZ dei bone quaternioni). Solo nomi nel registro: la pose library non tocca bone non generati da CTRL_DEF. In Pose Mode salva i soli controller selezionati, altrimenti tutti quelli registrati. Bottoni nel box export. Nota tecnica emersa nei test: i pose bone nascono QUATERNION, quindi i test che posano via `rotation_euler` richiedono `rotation_mode='XYZ'` esplicito (fix applicato anche al test M2, che ora ruota davvero la catena).
+- **M3bis — storico.** Pose Library CTRL (`ctrl_def.save_pose` / `ctrl_def.load_pose`).
+  Salva/carica in JSON le pose dei controller CTRL di una catena selezionata
+  (rot/loc/scale per bone, frame-agnostic), con blend opzionale. Completa
+  l'handoff animatore di M5 del ciclo 0.5.0. **Verifica:** test headless di
+  round-trip + gate a tag univoco.
+- **M4 — Filtro bone nel pannello (CHIUSA, gate `m4-browser-g1`, suite 52/52, probe UI flagged=0 IT/EN).** Sezione collapsibile "Bone Browser" nel pannello: proprieta' `bone_filter` (ricerca case insensitive) e `bone_layer_filter` (ALL/DEF/MCH/ORG/CTRL/IK/OTHER) su `CTRLDEF_PG_settings`, fuori `_SETTINGS_KEYS` (preset compatibili). Filtro puro `_bone_browser_matches` + `_bone_layer`/`_bone_layer_effettivo` esportati dal monolite: i bone nel registro contano come layer CTRL anche con nome pulito (pipeline DEF->CTRL), i controller generati ordinano prima, nessuna modifica al rig. Lista max 14 righe con spunta generato/non generato e layer; avviso quando nessun bone matcha.
+- **M4bis — storico.** Filtro bone nel pannello. Campo di ricerca nel pannello che
+  filtra la lista bone mostrata (per nome, layer DEF/MCH/ORG/CTRL, stato
+  generato) senza toccare il rig. **Verifica:** probe UI deterministico
+  `flagged=0` in IT/EN + test headless del filtro puro + gate a tag univoco.
+- **M5 — Release `v0.6.0`.** Bump versione (bl_info + `blender_manifest.toml`),
+  CHANGELOG, ZIP + `.sha256` in `dist\`, release GitHub, upload su Blender
+  Extensions, aggiornamento `docs/PROMO.md` e `docs/FEEDBACK.md`.
+  Subordinata al gate completo di M1-M4 e alla passata del visualizzatore.
+
+### Fuori perimeter (v0.6)
+- Nuovi widget shape proprietari (resta delega a Bone Widget).
+- IK/FK bake automatico su tutte le catene in un colpo (resta manuale via
+  `bake_ik_to_fk`).
+- Qualsiasi controllo di versione sparso: fallback espliciti 4.2/5.x.

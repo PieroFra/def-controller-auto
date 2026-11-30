@@ -106,12 +106,16 @@ def _draw_ik_box(layout, stg=None):
     layout.operator("ctrl_def.add_ik", text=tr("op.add_ik"), icon='CONSTRAINT')
     row = layout.row(align=True)
     row.operator("ctrl_def.snap_ik_to_fk", text=tr("op.snap_ik_to_fk"))
+    row.operator("ctrl_def.snap_fk_to_ik", text=tr("op.snap_fk_to_ik"))
     row.operator("ctrl_def.bake_ik_to_fk", text=tr("op.bake_ik_to_fk"))
     if stg is not None:
         row = layout.row(align=True)
         row.prop(stg, "ik_target_space", text=tr("panel.ik_target_space"))
         row.operator("ctrl_def.set_ik_target_space",
                      text=tr("op.set_ik_target_space"))
+        row = layout.row(align=True)
+        row.prop(stg, "ik_fk_switch", text=tr("panel.ik_fk_switch"), slider=True)
+        row.operator("ctrl_def.apply_ik_fk", text=tr("op.apply_ik_fk"))
 
 
 def _draw_export_box(layout):
@@ -121,6 +125,9 @@ def _draw_export_box(layout):
     layout.operator("ctrl_def.export_csv", text=tr("op.export_csv"), icon='EXPORT')
     layout.operator("ctrl_def.save_preset", text=tr("op.save_preset"), icon='FILE_TICK')
     layout.operator("ctrl_def.load_preset", text=tr("op.load_preset"), icon='FILEBROWSER')
+    row = layout.row(align=True)
+    row.operator("ctrl_def.save_pose", text=tr("op.save_pose"), icon='POSE_HLT')
+    row.operator("ctrl_def.load_pose", text=tr("op.load_pose"), icon='POSE_HLT')
 
 
 def _draw_actions(layout):
@@ -271,6 +278,88 @@ def _draw_guide(layout):
 # condivisa, nessun duplicato tra UI e operatori (vedi import in testa al file).
 
 
+# ===========================================================================
+# Bone Browser (M4 ciclo v0.6.0): filtro di ricerca sui bone del rig
+# ===========================================================================
+# Layer derivato dal prefisso del nome: nessuna lettura di stg qui, cosi' la
+# funzione e' pura e testabile headless senza contesto UI.
+_LAYER_PREFIXES = (
+    ("DEF", "DEF_"),
+    ("MCH", "MCH_"),
+    ("ORG", "ORG_"),
+    ("CTRL", "CTRL_"),
+    ("IK", "IK_"),
+)
+
+
+def _bone_layer(name):
+    """Layer del bone dal prefisso del nome: DEF/MCH/ORG/CTRL/IK o OTHER."""
+    for layer, prefix in _LAYER_PREFIXES:
+        if str(name).startswith(prefix):
+            return layer
+    return "OTHER"
+
+
+def _bone_layer_effettivo(name, registry):
+    """Layer effettivo: un nome nel registro e' un controller CTRL generato,
+    anche quando e' senza prefisso (pipeline DEF -> CTRL con nome pulito)."""
+    if registry and name in registry:
+        return "CTRL"
+    return _bone_layer(name)
+
+
+def _bone_browser_matches(names, registry, testo, layer):
+    """Filtro puro del Bone Browser: nomi che contengono `testo` (case
+    insensitive) e appartengono al `layer` richiesto ("ALL" = tutti).
+    `registry` e' il registro CTRL_DEF: i bone nel registro contano come
+    layer CTRL anche con nome pulito. Il rig non viene mai modificato."""
+    testo = str(testo or "").strip().lower()
+    layer = str(layer or "ALL").upper()
+    out = []
+    for nome in names:
+        if testo and testo not in str(nome).lower():
+            continue
+        if layer != "ALL" and _bone_layer_effettivo(nome, registry) != layer:
+            continue
+        out.append(nome)
+    # Prima i controller generati (ordinati), poi il resto: chi cerca un
+    # controller lo trova in cima senza scroll.
+    generati = {n for n in out if n in registry}
+    out.sort(key=lambda n: (n not in generati, n))
+    return out
+
+
+def _draw_bone_browser(layout, arm, stg):
+    """Box Bone Browser: campo di ricerca, filtro layer e lista filtrata.
+
+    Solo lettura: il box mostra i bone che corrispondono al filtro senza
+    toccare selezione o struttura del rig.
+    """
+    if arm is None:
+        return
+    layout.label(text=tr("panel.bone_browser"), icon='VIEWZOOM')
+    row = layout.row(align=True)
+    row.prop(stg, "bone_filter", text=tr("panel.bone_filter"))
+    row.prop(stg, "bone_layer_filter", text=tr("panel.bone_layer"))
+    try:
+        registry = _read_registry(arm)
+    except Exception:
+        registry = {}
+    nomi = [b.name for b in arm.data.bones]
+    risultati = _bone_browser_matches(
+        nomi, registry, getattr(stg, "bone_filter", ""),
+        getattr(stg, "bone_layer_filter", "ALL"))
+    if not risultati:
+        layout.label(text=tr("msg.no_bone_match"), icon='INFO')
+        return
+    # limite righe: il browser resta compatto anche sui rig grossi
+    for nome in risultati[:14]:
+        icona = 'CHECKMARK' if nome in registry else 'X'
+        riga = layout.row(align=True)
+        riga.label(text=nome, icon=icona)
+        riga.label(text=_bone_layer_effettivo(nome, registry))
+
+
 class CTRLDEF_PT_panel(Panel):
     bl_label = tr("panel.label")
     bl_idname = "CTRLDEF_PT_panel"
@@ -304,6 +393,10 @@ class CTRLDEF_PT_panel(Panel):
             _draw_ik_box(corpo, stg)
             _draw_export_box(corpo)
             _draw_advanced_actions(corpo, arm, stg)
+        # 4 · Bone Browser: ricerca rapida sui bone (chiusa)
+        corpo = _section(layout, "sec.bones", chiusa=True)
+        if corpo is not None:
+            _draw_bone_browser(corpo, arm, stg)
         # Guida rapida in fondo (chiusa)
         _draw_guide(layout)
 

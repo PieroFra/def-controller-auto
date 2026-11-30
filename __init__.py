@@ -2,7 +2,7 @@
 bl_info = {
     "name": "Auto Rig Layers (DEF / MCH / ORG / CTRL)",
     "author": "Pierfrancesco Diodato",
-    "version": (0, 5, 2),
+    "version": (0, 6, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar > DEF Ctrl",
     "description": "Multi-layer rig pipeline (DEF, ORG, MCH, CTRL), World +Y IK, and Bone Widget integration",
@@ -44,9 +44,10 @@ if __package__:
         _purge_unused_shapes, _remove_registered_bones, _selected_ctrl_chains,
         character_picker, naming_doctor)
     from .ctrl_def_mods.ctrl_def_ui import (
-        CTRLDEF_PT_panel, _draw_actions, _draw_advanced_actions,
-        _draw_controller_settings, _draw_export_box, _draw_guide,
-        _draw_ik_box, _draw_preset_box,
+        CTRLDEF_PT_panel, _bone_browser_matches, _bone_layer,
+        _bone_layer_effettivo, _draw_actions, _draw_advanced_actions,
+        _draw_bone_browser, _draw_controller_settings, _draw_export_box,
+        _draw_guide, _draw_ik_box, _draw_preset_box,
         _draw_settings, _draw_stats_box, _draw_widget_box, _section)
     from .ctrl_def_mods.ctrl_def_main import (
         _classes, _register_class_safe, _unregister_class_safe, register,
