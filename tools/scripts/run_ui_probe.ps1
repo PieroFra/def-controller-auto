@@ -22,10 +22,12 @@ $env:BLENDER_BRIDGE_PORT = "$Port"
 $env:PYTHONIOENCODING = 'utf-8'
 
 # Autodiscovery cross-platform di Blender (zero path assoluti hardcoded).
-. (Join-Path $PSScriptRoot "find_blender.ps1")
-$blenderInfo = Get-BlenderInstall
-$blender = $blenderInfo.BlenderExe
-$py = $blenderInfo.BlenderPython
+. (Join-Path $PSScriptRoot 'find_blender.ps1')
+$install = Get-BlenderInstall
+$blender = $install.BlenderExe
+$py = $install.BlenderPython
+if (-not $blender) { throw "BLENDER_NOT_FOUND | BlenderExe vuoto" }
+if (-not $py) { throw "BLENDER_NOT_FOUND | BlenderPython vuoto" }
 
 # Cartella degli script del bridge: qui e' $PSScriptRoot stesso (blender_bridge.py,
 # bridge_call.py e ctrl_def_ui_probe.py vivono in tools\scripts). Solo se mancano
