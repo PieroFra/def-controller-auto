@@ -24,7 +24,18 @@ Genera in un click bone controller tracciati, colorati e dotati di **custom shap
 
 ---
 
-## 🆕 Novità della v0.3.0 (rispetto alla v0.2.0)
+## 🆕 Novità della v0.6.0
+
+| Funzionalità | Cosa fa |
+|---|---|
+| **Switch IK/FK** (`ctrl_def.apply_ik_fk`) | driver opt-in sull'influence di ogni `CTRL_DEF_IK`, pilotato dalla custom property `ik_fk` del target IK (0 = FK, 1 = IK) |
+| **Snap FK → IK** (`ctrl_def.snap_fk_to_ik`) | sposta il target IK, e il pole lungo il piano di piega FK, sulla punta della catena in FK: tornando in IK la posa resta |
+| **Pose Library CTRL** (`ctrl_def.save_pose` / `ctrl_def.load_pose`) | salvataggio/caricamento JSON delle pose dei controller (rot/loc/scale, frame-agnostico) con blend opzionale `factor` 0..1 |
+| **Bone Browser** | ricerca case insensitive e filtro per layer (DEF/MCH/ORG/CTRL/IK/Other) in una sezione collassabile, sola lettura |
+
+Corretto nella `v0.6.0`: le catene IK ora si piegano davvero (il constraint stava sul root della catena, dove Blender vede una catena di un solo bone, quindi il target non poteva piegarla), il driver IK/FK viene creato su ogni catena e non solo sulla prima, e la pose library archivia la posa visiva invece della basis FK stantia.
+
+### Storico: pipeline v0.3.0 (rispetto alla v0.2.0)
 
 | Funzionalità | v0.2.0 | v0.3.0 |
 |---|---|---|
@@ -206,9 +217,10 @@ Tutti gli id operazione vivono nel namespace `ctrl_def.*` e sono raggiungibili a
 
 ## ⚠️ Limitazioni Note e Roadmap (post `v0.6.0`)
 
-- I workflow supportano le catene **FK**; l'IK è coperto dal target rapido su catene di 2‑3 controller (`ctrl_def.add_ik`), mentre lo **switch automatico IK/FK** è previsto per `v2`.
-- I widget si appoggiano all'estensione opzionale **Bone Widget** (il pannello offre il link diretto di installazione): nessuna libreria di widget integrata.
-- La verifica automatizzata copre generazione, naming, gerarchia FK, preset, bind A.C.T.D., target IK, diagnostica pre-flight, export JSON/CSV, preset utente e registro; la UI completa resta soggetta a verifica interattiva manuale.
+- I workflow supportano le catene **FK** e l'IK su catene di 2-3 controller (`ctrl_def.add_ik`); switch (`ctrl_def.apply_ik_fk`), snap in entrambe le direzioni e bake IK→FK (`ctrl_def.bake_ik_to_fk`) sono implementati. Quello che manca ancora: il bake di **tutte** le catene in un colpo, e la **migrazione** a un click dei rig generati prima della `v0.6.0` (il loro constraint `CTRL_DEF_IK` sta sul root della catena e solo un nuovo `add_ik` lo sposta sulla punta). Entrambe stanno nel ciclo `v1.0.0`.
+- I widget si appoggiano all'estensione opzionale **Bone Widget** (il pannello offre il link diretto di installazione): una libreria di widget integrata è una decisione di perimetro della `v1.0.0`, non una promessa.
+- La verifica automatizzata copre generazione, naming, gerarchia FK, preset, bind A.C.T.D., target IK, diagnostica pre-flight, export JSON/CSV, pose library e registro; la UI completa è misurata da una sonda deterministica (`flagged=0`), non da un passaggio umano su ogni release.
+- Il piano `v1.0.0` (promessa di stabilità, compatibilità dei preset, gate GUI dentro la checklist di release) è scritto in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ---
 
