@@ -24,7 +24,18 @@ Generate tracked, colored controller bones with **shared custom shapes** from th
 
 ---
 
-## 🆕 What's New in v0.3.0 (vs v0.2.0)
+## 🆕 What's New in v0.6.0
+
+| Feature | What it does |
+|---|---|
+| **IK/FK switch** (`ctrl_def.apply_ik_fk`) | opt-in driver on every `CTRL_DEF_IK` influence, driven by the `ik_fk` custom property of the IK target (0 = FK, 1 = IK) |
+| **Snap FK → IK** (`ctrl_def.snap_fk_to_ik`) | moves the IK target, and the pole along the FK bend plane, onto the FK tip so switching back to IK keeps the pose |
+| **Pose Library CTRL** (`ctrl_def.save_pose` / `ctrl_def.load_pose`) | JSON save/load of controller poses (rot/loc/scale, frame-agnostic) with an optional `factor` 0..1 blend |
+| **Bone Browser** | case-insensitive search and layer filter (DEF/MCH/ORG/CTRL/IK/Other) in a collapsible panel section, read-only |
+
+Fixed in `v0.6.0`: IK chains now really bend (the constraint sat on the chain root, where Blender sees a chain of one bone, so the target could never bend it), the IK/FK driver is created on every chain instead of only the first, and the pose library stores the visual pose instead of the stale FK basis.
+
+### Historical: v0.3.0 pipeline (vs v0.2.0)
 
 | Feature | v0.2.0 | v0.3.0 |
 |---|---|---|
@@ -208,9 +219,10 @@ All operation ids live in the `ctrl_def.*` namespace and are also reachable via 
 
 ## ⚠️ Known Limitations & Roadmap (post `v0.6.0`)
 
-- Rigger-oriented workflows support **FK** chains; IK is covered by the quick target on 2‑3 controller chains (`ctrl_def.add_ik`), while **snap** and **bake IK→FK** (`ctrl_def.snap_ik_to_fk`, `ctrl_def.bake_ik_to_fk`) are already implemented; an automatic **IK/FK switch** (space switching) remains planned for `v2`.
-- Widgets rely on the optional **Bone Widget** extension (the plugin menu links directly to it); no built-in widget library.
-- Automated verification covers generation, naming, FK hierarchy, presets, A.C.T.D. binding, IK targets, pre-flight diagnostics, JSON/CSV export, presets and registry entries; the full UI still needs manual interactive verification.
+- Rigger-oriented workflows support **FK** chains and IK on 2-3 controller chains (`ctrl_def.add_ik`); switch (`ctrl_def.apply_ik_fk`), snap in both directions and bake IK→FK (`ctrl_def.bake_ik_to_fk`) are implemented. What is still missing: baking **every** chain in one click, and a one-click **migration** of rigs generated before `v0.6.0` (their `CTRL_DEF_IK` constraint sits on the chain root and only a re-run of `add_ik` moves it to the tip). Both are part of the `v1.0.0` cycle.
+- Widgets rely on the optional **Bone Widget** extension (the plugin menu links directly to it); a built-in widget library is a `v1.0.0` scope decision, not a promise.
+- Automated verification covers generation, naming, FK hierarchy, presets, A.C.T.D. binding, IK targets, pre-flight diagnostics, JSON/CSV export, pose library and registry entries; the full UI is measured by a deterministic probe (`flagged=0`), not by a human pass on every release.
+- The `v1.0.0` plan (stability promise, preset compatibility, GUI gate inside the release checklist) is written in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ---
 
@@ -277,7 +289,7 @@ What rigging workflow is still slowing you down? Open an issue with the step you
 
 ## Known Limitations / Compatibility
 
-This addon supports Blender 4.2 LTS through 5.2+. Rapid IK/FK switching is deferred to v2. Binding with A.C.T.D. requires A.C.T.D. to be installed. Pre-flight diagnostics check for zero-length DEF bones, missing L/R mirrors, and non-DEF naming collisions.
+This addon supports Blender 4.2 LTS through 5.2+. IK/FK switching, snap in both directions and bake IK→FK ship in `v0.6.0`; rigs generated with an earlier version keep their `CTRL_DEF_IK` constraint on the chain root until `ctrl_def.add_ik` is run again, and the one-click migration is planned for `v1.0.0`. Binding with A.C.T.D. requires A.C.T.D. to be installed. Pre-flight diagnostics check for zero-length DEF bones, missing L/R mirrors, and non-DEF naming collisions.
 
 ## Credits / Support / Report a bug
 

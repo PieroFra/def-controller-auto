@@ -1,16 +1,24 @@
 # ROADMAP — CTRL_DEF (Controller Automatici da DEF)
 
-Piano di sviluppo a fasi verso **v0.2.0**. Approccio: **un modulo alla volta**,
+Piano di sviluppo a fasi verso **v1.0.0**. Approccio: **un modulo alla volta**,
 con verifica completa (build, sintassi e suite headless) a ogni fase.
 Il monolite `__init__.py` si rigenera con la build; non si modifica mai a mano.
 
 ## Stato corrente
-- Versione: **0.2.0** (bl_info e `blender_manifest.toml`, categoria Rigging).
+- Versione: **0.6.0** (`bl_info` e `blender_manifest.toml`, categoria Rigging),
+  pubblicata il 2026-11-30 su GitHub (`v0.6.0`) e su Blender Extensions
+  (`ctrl-def`, stato Approved).
+- Cicli chiusi sotto: `0.2.0`, `0.3.0`, `0.4.0`, `0.5.0`, `0.6.0`. Restano come
+  storico e referenza, non sono gate aperti.
 - Architettura attiva: "Moduli + Build Step" — fonte di verità in
   `ctrl_def_mods\*.py`, build deterministico `scripts\build_monolith.py`
   (`build=IN_SYNC` nella verifica).
-- Suite headless: verifica completa (build, sintassi e suite Blender
-  headless) con controllo dei conteggi attesi.
+- Suite headless: 47 test in `tests\test_ctrl_def.py`, 55 locali con
+  `tests\test_ctrl_def_snapshot.py`; `ExpectedTotal = 55` in
+  `tools\verify.config.psd1`. CI verde su Blender 4.2.23 e 5.2.3, ubuntu +
+  windows (run `46501777146`).
+- Prossimo ciclo: **v1.0.0** (in fondo a questo file).
+
 
 ---
 
@@ -367,3 +375,95 @@ ha filtro di ricerca sui bone.
 - IK/FK bake automatico su tutte le catene in un colpo (resta manuale via
   `bake_ik_to_fk`).
 - Qualsiasi controllo di versione sparso: fallback espliciti 4.2/5.x.
+
+---
+
+## Ciclo v1.0.0 — Stabilità, migrazione e promesse mantenibili
+
+**PREMESSA (verificata il 2026-12-01).** Siamo a **0.6.0**, pubblicata il
+2026-11-30 su GitHub e su Blender Extensions (`ctrl-def`, Approved; 890
+download al 2026-11-29). 29 operatori `ctrl_def.*`, 47 test nella suite di CI
+(55 locali con lo snapshot), `ExpectedTotal = 55`, CI verde su 4.2.23 e 5.2.3
+per ubuntu e windows. Nessuna issue aperta, nessun feedback tecnico in
+sospeso in `docs/FEEDBACK.md`.
+
+Il ciclo 0.6.0 ha chiuso l'IK/FK. La 1.0 **non è "altre feature"**: è la
+promessa che i rig, i preset e i `.blend` già in mano agli utenti continuano a
+funzionare. Oggi quella promessa non è verificata da nessun test e non è
+scritta da nessuna parte.
+
+Gap misurati nel codice (non ipotesi):
+
+1. **Rig vecchi rotti in silenzio.** Un rig generato con 0.2–0.5.2 tiene
+   `CTRL_DEF_IK` sul root della catena, dove Blender vede una catena di un solo
+   bone: l'IK non ha mai piegato. `ctrl_def.add_ik` sposta il constraint sulla
+   punta solo se viene rilanciato (`ctrl_def_operators.py:2295`) e
+   `ctrl_def.diagnose` non guarda le catene IK: controlla zero-length, mirror
+   mancanti, collisioni di nome e parent DEF (`ctrl_def_operators.py:403-428`).
+   Chi ha un rig vecchio non ha modo di sapere che è rotto.
+2. **Driver IK/FK mancante.** I rig generati con 0.6.0 prima del fix
+   multi-catena hanno il driver solo sulla prima catena.
+3. **Preset con chiavi stantie.** `_SETTINGS_KEYS` esiste
+   (`ctrl_def_operators.py:1581`) e il load avvisa su un JSON straniero
+   (`:1764`), ma le chiavi assenti non tornano al default: un preset vecchio
+   lascia valori vecchi accanto a quelli nuovi.
+4. **Fuori perimetro dichiarato in 0.6.** Widget proprietari e bake IK→FK su
+   tutte le catene in un colpo sono ancora aperti per scelta, non per
+   dimenticanza.
+5. **UI solo strumentale.** Il pannello è coperto dal probe deterministico
+   (`flagged=0` IT/EN), mai da un passaggio a vista dentro la checklist di
+   release.
+
+### Moduli in ordine
+
+- **V1 — `ctrl_def.rig_check` + migrazione a un click.** Operatore di sola
+  lettura che ispeziona un rig e nomina: catene con `CTRL_DEF_IK` sul root
+  (eredità ≤0.5.2), catene senza driver IK/FK, catene senza switch, pole
+  orfani. Secondo operatore (o flag `migrate=True`) che sposta il constraint
+  sulla punta, ricrea i driver mancanti e riporta cosa ha toccato, idempotente.
+  Il check entra anche in `ctrl_def.diagnose` come sezione a sé.
+  **Verifica:** test headless su un rig costruito a mano con il pattern
+  legacy (constraint sul root) e su un rig 0.6.0 con un solo driver;
+  round-trip `migrate` → `rig_check` pulito → `migrate` di nuovo senza
+  modifiche.
+- **V2 — Compatibilità dei preset.** Le chiavi assenti in un JSON di preset
+  tornano al default con un avviso che le elenca; le chiavi sconosciute
+  vengono ignorate e nominate. Test di compatibilità che carica un preset
+  `0.5.x` (fixture versionata) e verifica che ogni proprietà finisca in uno
+  stato definito.
+  **Verifica:** test headless + fixture `tests/fixtures/preset_0.5.2.json`.
+- **V3 — Edge case IK/FK e bake totale.** Undo dopo `snap_fk_to_ik` e
+  `snap_ik_to_fk`; preset con `ik_create_pole=True`; catene oltre 3 bone; due
+  catene con snap incrociato; `bake_ik_to_fk` su tutte le catene selezionate in
+  un colpo (chiude il fuori perimetro 0.6).
+  **Verifica:** caccia bug dedicata con riproduzione prima della patch, poi
+  test di regressione per ognuno.
+- **V4 — Gate GUI nella checklist di release.** Un `addon-gui-gate`
+  (profilo isolato, driver scriptato, screenshot del pannello, riga di
+  verdetto verbatim) diventa un passo obbligatorio della release, accanto al
+  gate a tag univoco. Allineamento di `README.md`, `README.it.md`, `CHANGELOG.md`
+  e `docs/PROMO.md` allo stato reale.
+  **Verifica:** `report.md` del gate nella cartella evidenza, verdetto copiato
+  dalla console.
+- **V5 — Release `v1.0.0`.** Bump versione (bl_info + `blender_manifest.toml`),
+  CHANGELOG, ZIP + `.sha256` in `dist\`, release GitHub, upload su Blender
+  Extensions, `sync_profile_versions.py`. Subordinata a V1-V4 verdi.
+
+### Promesse della 1.0 (da scrivere nel README e nella release)
+
+- Nessun rename o rimozione di proprietà, di `bl_idname`, di Bone Collection o
+  di chiavi di registro: i preset `0.5.x`/`0.6.x` e i `.blend` salvati restano
+  validi.
+- Ogni rig generato da 0.2.0 in poi è migrabile a un click, con un report di
+  cosa è stato spostato.
+- Ogni release passa un gate GUI a vista, oltre ai test headless.
+- I conteggi di test in `README.md` e `CHANGELOG.md` sono quelli del log, non
+  stime.
+
+### Fuori perimeter (v1.0)
+- Libreria di widget integrata: se non entra in V4, la 1.0 la dichiara
+  esplicitamente delegata a Bone Widget.
+- Space switching generico su vincoli arbitrari dell'utente: resta confinato al
+  vincolo `CTRL_DEF_IK` generato.
+- Controlli di versione sparsi: restano i fallback espliciti 4.2/5.x già in uso.
+
