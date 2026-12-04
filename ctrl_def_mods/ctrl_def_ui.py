@@ -248,6 +248,12 @@ def _draw_advanced_actions(layout, arm=None, stg=None):
     row = layout.row(align=True)
     row.operator("ctrl_def.diagnose", text=tr("op.diagnose"), icon='VIEWZOOM')
     row.operator("ctrl_def.rig_score", text=tr("op.rig_score"), icon='SOLO_ON')
+    # Rig Check V1: ispezione catene IK e migrazione one-click, affiancati
+    # alla diagnostica per restare nel blocco "controlli" della sezione.
+    row = layout.row(align=True)
+    row.operator("ctrl_def.rig_check", text=tr("op.rig_check"), icon='MODIFIER')
+    row.operator("ctrl_def.rig_migrate", text=tr("op.rig_migrate"),
+                 icon='FILE_REFRESH')
     row = layout.row(align=True)
     row.operator("ctrl_def.manifest", text=tr("op.manifest"), icon='FILE_TEXT')
     row.operator("ctrl_def.manifest_diff", text=tr("op.manifest_diff"),

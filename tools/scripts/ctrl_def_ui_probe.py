@@ -276,7 +276,8 @@ def _panel_labels(mod, lang):
     add("label", tr("panel.export"))
     for key in ("op.export_json", "op.export_csv",
                 "op.save_preset", "op.load_preset",
-                "op.generate", "op.diagnose", "op.bind_actd", "op.remove",
+                "op.generate", "op.diagnose", "op.rig_check", "op.rig_migrate",
+                "op.bind_actd", "op.remove",
                 "op.apply_preset"):
         add("label", tr(key))
     # de-duplica mantenendo l'ordine

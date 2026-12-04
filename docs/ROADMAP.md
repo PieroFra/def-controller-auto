@@ -5,18 +5,19 @@ con verifica completa (build, sintassi e suite headless) a ogni fase.
 Il monolite `__init__.py` si rigenera con la build; non si modifica mai a mano.
 
 ## Stato corrente
-- Versione: **0.6.0** (`bl_info` e `blender_manifest.toml`, categoria Rigging),
-  pubblicata il 2026-11-30 su GitHub (`v0.6.0`) e su Blender Extensions
-  (`ctrl-def`, stato Approved).
+- Versione: **1.0.0** (`bl_info` e `blender_manifest.toml`, categoria Rigging),
+  release in preparazione (ZIP `dist\ctrl_def-1.0.0.zip` + `.sha256`);
+  la precedente **0.6.0** resta pubblicata il 2026-11-30 su GitHub (`v0.6.0`)
+  e su Blender Extensions (`ctrl-def`, stato Approved).
 - Cicli chiusi sotto: `0.2.0`, `0.3.0`, `0.4.0`, `0.5.0`, `0.6.0`. Restano come
   storico e referenza, non sono gate aperti.
 - Architettura attiva: "Moduli + Build Step" — fonte di verità in
   `ctrl_def_mods\*.py`, build deterministico `scripts\build_monolith.py`
   (`build=IN_SYNC` nella verifica).
-- Suite headless: 47 test in `tests\test_ctrl_def.py`, 55 locali con
-  `tests\test_ctrl_def_snapshot.py`; `ExpectedTotal = 55` in
+- Suite headless: 69 test in `tests\test_ctrl_def.py` (61) +
+  `tests\test_ctrl_def_snapshot.py` (8); `ExpectedTotal = 69` in
   `tools\verify.config.psd1`. CI verde su Blender 4.2.23 e 5.2.3, ubuntu +
-  windows (run `46501777146`).
+  windows.
 - Prossimo ciclo: **v1.0.0** (in fondo a questo file).
 
 
@@ -416,35 +417,32 @@ Gap misurati nel codice (non ipotesi):
 
 ### Moduli in ordine
 
-- **V1 — `ctrl_def.rig_check` + migrazione a un click.** Operatore di sola
-  lettura che ispeziona un rig e nomina: catene con `CTRL_DEF_IK` sul root
-  (eredità ≤0.5.2), catene senza driver IK/FK, catene senza switch, pole
-  orfani. Secondo operatore (o flag `migrate=True`) che sposta il constraint
-  sulla punta, ricrea i driver mancanti e riporta cosa ha toccato, idempotente.
-  Il check entra anche in `ctrl_def.diagnose` come sezione a sé.
-  **Verifica:** test headless su un rig costruito a mano con il pattern
-  legacy (constraint sul root) e su un rig 0.6.0 con un solo driver;
-  round-trip `migrate` → `rig_check` pulito → `migrate` di nuovo senza
-  modifiche.
-- **V2 — Compatibilità dei preset.** Le chiavi assenti in un JSON di preset
-  tornano al default con un avviso che le elenca; le chiavi sconosciute
-  vengono ignorate e nominate. Test di compatibilità che carica un preset
-  `0.5.x` (fixture versionata) e verifica che ogni proprietà finisca in uno
-  stato definito.
-  **Verifica:** test headless + fixture `tests/fixtures/preset_0.5.2.json`.
-- **V3 — Edge case IK/FK e bake totale.** Undo dopo `snap_fk_to_ik` e
-  `snap_ik_to_fk`; preset con `ik_create_pole=True`; catene oltre 3 bone; due
-  catene con snap incrociato; `bake_ik_to_fk` su tutte le catene selezionate in
-  un colpo (chiude il fuori perimetro 0.6).
-  **Verifica:** caccia bug dedicata con riproduzione prima della patch, poi
-  test di regressione per ognuno.
-- **V4 — Gate GUI nella checklist di release.** Un `addon-gui-gate`
-  (profilo isolato, driver scriptato, screenshot del pannello, riga di
-  verdetto verbatim) diventa un passo obbligatorio della release, accanto al
-  gate a tag univoco. Allineamento di `README.md`, `README.it.md`, `CHANGELOG.md`
-  e `docs/PROMO.md` allo stato reale.
-  **Verifica:** `report.md` del gate nella cartella evidenza, verdetto copiato
-  dalla console.
+- **V1 — `ctrl_def.rig_check` + migrazione a un click. CHIUSA.** Operatore di sola
+  lettura `ctrl_def.rig_check` (catene con `CTRL_DEF_IK` sul root, driver/switch
+  mancanti, pole orfani, report JSON `_ctrl_def_last_rig_check`, sezione dedicata
+  dentro `ctrl_def.diagnose`) e `ctrl_def.rig_migrate` idempotente con report.
+- **V2 — Compatibilità dei preset. CHIUSA** (gate `v2-preset-compat`).
+  Chiavi assenti al default con avviso, chiavi sconosciute ignorate e nominate,
+  valori invalidi saltati; fixture `tests/fixtures/preset_0.5.2.json`.
+- **V3 — Edge case IK/FK e bake totale. CHIUSA** (gate `v3-ikfk-edge`, suite 68/68).
+  Snap e bake filtrati per selezione (`_catene_da_selezione`), bake multi-catena
+  in un colpo, undo, catene lunghe, due catene con snap incrociato, pulizia del
+  driver orfano dopo bake.
+- **V4 — Gate GUI nella checklist di release. CHIUSA (gate `v4-gui-release`).**
+  Caccia bug globale su V1+V2+V3 (armature vuote, rig senza constraint, registro
+  con bone mancanti o corrotto, `rig_check`/`rig_migrate` su rig senza DEF,
+  `load_preset` su JSON corrotto/vuoto, `bake_ik_to_fk` senza action attiva):
+  8 probe headless senza crash, zero bug di crash trovati; trovato e corretto
+  l'unico difetto reale (i18n statica su `ik_pole_source`, `ik_target_space`,
+  `bone_layer_filter`: enum congelate all'import, ora callback `_items_*` con
+  cache, test di regressione `test_i18n_items_dinamiche_ik_e_browser`, suite
+  69/69). Gate GUI eseguito in finestra Blender reale con profilo isolato
+  (`GUI_GATE_OK | steps=14 | failed=0 | errors_warnings=0`: install ZIP,
+  draw pannello misurato ~1.9 ms, flusso completo generate → add_ik →
+  apply_ik_fk → rig_check → rig_migrate → snap IK/FK bidirezionale →
+  `ed.undo` reale → bake → load_preset 0.5.2 → diagnose → rig_score);
+  README EN/IT, CHANGELOG, PROMO
+  allineati con le promesse della 1.0 e i conteggi reali (69 test, 29 operatori).
 - **V5 — Release `v1.0.0`.** Bump versione (bl_info + `blender_manifest.toml`),
   CHANGELOG, ZIP + `.sha256` in `dist\`, release GitHub, upload su Blender
   Extensions, `sync_profile_versions.py`. Subordinata a V1-V4 verdi.

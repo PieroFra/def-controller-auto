@@ -9,7 +9,7 @@ import os
 import re
 import sys
 import tempfile
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 # Percorso dell'addon (entry point del package) per il caricamento diretto
 _REPO_ROOT = os.path.abspath(
@@ -1178,6 +1178,13 @@ def test_presets():
     res = bpy.ops.ctrl_def.diagnose()
     assert res == {'FINISHED'}, f"ctrl_def.diagnose fallito: {res}"
     salvata = json.loads(arm_obj["_ctrl_def_last_diagnosis"])
+    # La sezione rig_check (V1) e' aggiunta dall'operatore alla diagnosi pura
+    # DEF: il confronto con _diagnose_def_selection riguarda le sue sole
+    # chiavi, quella in piu' deve essere la sezione rig_check a righe vuote.
+    sezione = salvata.pop("rig_check", None)
+    assert sezione == {"constraint_on_root": [], "missing_driver": [],
+                       "missing_switch": [], "orphan_poles": []}, \
+        f"Sezione rig_check inattesa nella diagnostica: {sezione}"
     assert salvata == diag, f"Riepilogo JSON diverso dalla diagnosi: {salvata} != {diag}"
 
     # Mirror=True con .R mancante: va segnalata solo la controparte assente
@@ -3925,8 +3932,249 @@ def test_diagnose_preflight_edge_cases():
     assert res == {'FINISHED'}, f"ctrl_def.diagnose fallito su rig pulito: {res}"
     salvata = json.loads(arm_obj["_ctrl_def_last_diagnosis"])
     assert salvata == {"zero_length": [], "missing_mirror": [],
-                       "name_collisions": [], "parent_def_cycle": False}, \
+                       "name_collisions": [], "parent_def_cycle": False,
+                       "rig_check": {"constraint_on_root": [],
+                                     "missing_driver": [],
+                                     "missing_switch": [],
+                                     "orphan_poles": []}}, \
         f"Rig pulito con problemi segnalati (nessun msg.diag_ok): {salvata}"
+
+
+def _mod_operatori():
+    """Modulo ctrl_def_operators gia' caricato dall'addon (funzioni pure)."""
+    mod = _addon_module()
+    nome_mod = mod.__package__ + ".ctrl_def_mods.ctrl_def_operators"
+    operatori = sys.modules.get(nome_mod)
+    if operatori is None:
+        operatori = importlib.import_module(nome_mod)
+    return operatori
+
+
+def _rig_con_ik_legacy(nome):
+    """Rig con pattern legacy <= 0.5.2: target IK + CTRL_DEF_IK sul root.
+
+    Catena DEF_arm.L -> DEF_forearm.L -> DEF_hand.L, controller generati con
+    parent=CHAIN, vincolo IK aggiunto a mano sul pose bone 'arm.L'.
+    """
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.parent = "CHAIN"
+    arm_obj, arm_data = _new_armature(nome)
+    bpy.ops.object.mode_set(mode='EDIT')
+    _build_chain(arm_data)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(arm_obj, ("DEF_arm.L", "DEF_forearm.L", "DEF_hand.L"))
+    res = bpy.ops.ctrl_def.generate()
+    assert res == {'FINISHED'}, f"Generazione catena fallita: {res}"
+    bpy.ops.object.mode_set(mode='EDIT')
+    eb = arm_data.edit_bones.new("IK_hand.L")
+    eb.head = Vector((0.0, 0.5, 2.2))
+    eb.tail = Vector((0.0, 1.0, 2.2))
+    eb.use_deform = False
+    bpy.ops.object.mode_set(mode='POSE')
+    pb_root = arm_obj.pose.bones["arm.L"]
+    con = pb_root.constraints.new('IK')
+    con.name = "CTRL_DEF_IK"
+    con.target = arm_obj
+    con.subtarget = "IK_hand.L"
+    con.chain_count = 3
+    bpy.context.view_layer.update()
+    return arm_obj
+
+
+def test_rig_check_legacy_constraint_on_root():
+    # V1 ciclo v1.0.0: rig costruito a mano con il pattern legacy (CTRL_DEF_IK
+    # sul root della catena, eredita <= 0.5.2) -> rig_check lo rileva.
+    arm_obj = _rig_con_ik_legacy("RigCheckLegacy")
+    mod = _mod_operatori()
+    finding = mod._rig_check_findings(arm_obj)
+    assert "arm.L" in finding["constraint_on_root"], \
+        f"Constraint legacy sul root non rilevato: {finding}"
+    assert "hand.L" not in finding["constraint_on_root"], \
+        f"La punta e' stata segnalata per errore: {finding}"
+    # Il pattern legacy e' anche senza driver e senza switch: entrambe le
+    # liste devono nominare il root, non la punta.
+    assert finding["missing_driver"] == ["arm.L"], \
+        f"Driver mancante non rilevato: {finding}"
+    assert finding["missing_switch"] == ["arm.L"], \
+        f"Switch mancante non rilevato: {finding}"
+    assert finding["orphan_poles"] == [], f"Pole orfani inattesi: {finding}"
+    # L'operatore e' di sola lettura e salva il report JSON sull'armatura
+    res = bpy.ops.ctrl_def.rig_check()
+    assert res == {'FINISHED'}, f"ctrl_def.rig_check fallito: {res}"
+    salvato = json.loads(arm_obj["_ctrl_def_last_rig_check"])
+    assert "arm.L" in salvato["constraint_on_root"], \
+        f"Report JSON senza il root legacy: {salvato}"
+    # il rig non e' stato toccato: il vincolo resta su arm.L
+    assert arm_obj.pose.bones["arm.L"].constraints.get("CTRL_DEF_IK") is not None, \
+        "rig_check ha spostato il vincolo (deve essere di sola lettura)"
+
+
+def test_rig_check_driver_switch_mancanti():
+    # V1: rig 0.6.0 con due catene ma driver/switch solo sulla prima
+    # (regressione pre-fix multi-catena) -> rig_check rileva solo la seconda.
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.parent = "CHAIN"
+    stg.ik_chain_length = 3
+    arm_obj, arm_data = _new_armature("RigCheckDueCatene")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _build_chain(arm_data)
+    ebs = arm_data.edit_bones
+    leg = [("DEF_thigh.L", (0, 0.5, 0.0), (0, 0.5, -0.5)),
+           ("DEF_shin.L", (0, 0.5, -0.5), (0, 0.5, -1.0)),
+           ("DEF_foot.L", (0, 0.5, -1.0), (0.4, 0.5, -1.0))]
+    padre = None
+    for n, h, t in leg:
+        eb = ebs.new(n)
+        eb.head = Vector(h)
+        eb.tail = Vector(t)
+        eb.use_connect = False
+        if padre is not None:
+            eb.parent = padre
+        padre = eb
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(arm_obj, ("DEF_arm.L", "DEF_forearm.L", "DEF_hand.L",
+                             "DEF_thigh.L", "DEF_shin.L", "DEF_foot.L"))
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}, "generate fallito"
+    mod = _addon_module()
+    mod._ensure_armature_mode(bpy.context, arm_obj, 'POSE')
+    bpy.context.view_layer.update()
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("hand.L", "foot.L"), True)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.add_ik() == {'FINISHED'}, "add_ik fallito"
+    assert bpy.ops.ctrl_def.apply_ik_fk() == {'FINISHED'}, "apply_ik_fk fallito"
+    # si toglie driver e switch alla seconda catena: simula un rig 0.6.0
+    # generato prima del fix multi-catena
+    percorso = 'pose.bones["foot.L"].constraints["CTRL_DEF_IK"].influence'
+    assert arm_obj.driver_remove(percorso), "driver della seconda catena assente"
+    del arm_obj.pose.bones["IK_foot.L"]["ik_fk"]
+    operatori = _mod_operatori()
+    finding = operatori._rig_check_findings(arm_obj)
+    assert finding["missing_driver"] == ["foot.L"], \
+        f"Driver mancante atteso solo su foot.L: {finding}"
+    assert finding["missing_switch"] == ["foot.L"], \
+        f"Switch mancante atteso solo su foot.L: {finding}"
+    assert finding["constraint_on_root"] == [], \
+        f"Catene corrette segnalate per errore: {finding}"
+
+
+def test_rig_check_pole_orfano():
+    # V1: pole target mai referenziato da un vincolo CTRL_DEF_IK (o subtarget
+    # pendente verso un bone inesistente) -> rig_check lo rileva.
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.parent = "CHAIN"
+    stg.ik_create_pole = True
+    arm_obj, arm_data = _new_armature("RigCheckPole")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _build_chain(arm_data)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(arm_obj, ("DEF_arm.L", "DEF_forearm.L", "DEF_hand.L"))
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}, "generate fallito"
+    mod = _addon_module()
+    mod._ensure_armature_mode(bpy.context, arm_obj, 'POSE')
+    bpy.context.view_layer.update()
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("hand.L",), True)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.add_ik() == {'FINISHED'}, "add_ik fallito"
+    con = arm_obj.pose.bones["hand.L"].constraints.get("CTRL_DEF_IK")
+    assert con is not None, "CTRL_DEF_IK assente su hand.L"
+    assert con.pole_subtarget == "IK_hand.L_pole", \
+        f"Pole subtarget inatteso: {con.pole_subtarget!r}"
+    operatori = _mod_operatori()
+    finding = operatori._rig_check_findings(arm_obj)
+    assert finding["orphan_poles"] == [], \
+        f"Pole referenziato segnalato per errore: {finding}"
+    # il pole viene staccato dal vincolo: il bone resta senza referenze
+    con.pole_subtarget = ""
+    con.pole_target = None
+    finding = operatori._rig_check_findings(arm_obj)
+    assert "IK_hand.L_pole" in finding["orphan_poles"], \
+        f"Pole orfano non rilevato: {finding}"
+    # pole_subtarget pendente: punta a un bone inesistente
+    con.pole_target = arm_obj
+    con.pole_subtarget = "IK_pazzo_pole"
+    finding = operatori._rig_check_findings(arm_obj)
+    assert "IK_pazzo_pole" in finding["orphan_poles"], \
+        f"Pole subtarget pendente non rilevato: {finding}"
+
+
+def test_rig_check_migrate_roundtrip():
+    # V1: migrazione idempotente. Legacy (constraint sul root, nessun driver,
+    # nessuno switch) -> migrate sposta il vincolo sulla punta preservando
+    # target/subtarget/chain_count/influence, ricrea driver e switch, e una
+    # seconda migrate non tocca nulla. rig_check dopo migrate: pulito.
+    arm_obj = _rig_con_ik_legacy("RigCheckMigra")
+    con_root = arm_obj.pose.bones["arm.L"].constraints["CTRL_DEF_IK"]
+    con_root.influence = 0.42
+    operatori = _mod_operatori()
+    report = operatori._rig_check_migrate(arm_obj)
+    assert report["moved"] == ["arm.L"], f"Vincolo non spostato: {report}"
+    assert len(report["drivers_added"]) == 1, f"Driver non ricreato: {report}"
+    assert len(report["switches_added"]) == 1, f"Switch non ricreato: {report}"
+    # il vincolo ora vive sulla punta, con le proprieta' preservate
+    assert arm_obj.pose.bones["arm.L"].constraints.get("CTRL_DEF_IK") is None, \
+        "Il vincolo legacy e' rimasto sul root"
+    con = arm_obj.pose.bones["hand.L"].constraints.get("CTRL_DEF_IK")
+    assert con is not None, "Vincolo non presente sulla punta dopo migrate"
+    assert con.subtarget == "IK_hand.L", f"Subtarget perso: {con.subtarget!r}"
+    assert con.target == arm_obj, "Target perso durante la migrazione"
+    assert con.chain_count == 3, f"chain_count perso: {con.chain_count}"
+    assert abs(con.influence - 0.42) < 1e-6, \
+        f"influence non preservata: {con.influence}"
+    # driver e switch ricreati con la logica di apply_ik_fk
+    percorso = 'pose.bones["hand.L"].constraints["CTRL_DEF_IK"].influence'
+    fcs = [fc for fc in arm_obj.animation_data.drivers
+           if fc.data_path == percorso]
+    assert len(fcs) == 1, f"Driver atteso solo sulla punta: {len(fcs)}"
+    pb_ik = arm_obj.pose.bones.get("IK_hand.L")
+    assert pb_ik is not None and "ik_fk" in pb_ik, \
+        "Custom property ik_fk mancante sul target IK"
+    # rig_check dopo migrate: zero finding migrabili
+    finding = operatori._rig_check_findings(arm_obj)
+    assert finding["constraint_on_root"] == [], \
+        f"constraint_on_root ancora presente dopo migrate: {finding}"
+    assert finding["missing_driver"] == [], \
+        f"missing_driver ancora presente dopo migrate: {finding}"
+    assert finding["missing_switch"] == [], \
+        f"missing_switch ancora presente dopo migrate: {finding}"
+    # idempotenza: la seconda migrate non modifica nulla
+    report2 = operatori._rig_check_migrate(arm_obj)
+    assert report2["moved"] == [], f"Seconda migrate ha spostato: {report2}"
+    assert report2["drivers_added"] == [], \
+        f"Seconda migrate ha aggiunto driver: {report2}"
+    assert report2["switches_added"] == [], \
+        f"Seconda migrate ha aggiunto switch: {report2}"
+    n = sum(1 for fc in arm_obj.animation_data.drivers
+            if "influence" in fc.data_path)
+    assert n == 1, f"Driver duplicati dopo la seconda migrate: {n}"
+    # l'operatore espone la migrazione e ne salva il report
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    res = bpy.ops.ctrl_def.rig_migrate()
+    assert res == {'FINISHED'}, f"ctrl_def.rig_migrate fallito: {res}"
+    salvato = json.loads(arm_obj["_ctrl_def_last_rig_migrate"])
+    assert salvato["moved"] == [], f"Report operatore non idempotente: {salvato}"
+
+
+def test_diagnose_includes_rig_check():
+    # V1: ctrl_def.diagnose include la sezione dedicata rig_check, con le
+    # stesse chiavi dell'operatore ctrl_def.rig_check.
+    arm_obj = _rig_con_ik_legacy("RigDiagRigCheck")
+    res = bpy.ops.ctrl_def.diagnose()
+    assert res == {'FINISHED'}, f"ctrl_def.diagnose fallito: {res}"
+    salvata = json.loads(arm_obj["_ctrl_def_last_diagnosis"])
+    assert "rig_check" in salvata, \
+        f"Sezione rig_check assente dal report diagnostica: {salvata}"
+    assert "arm.L" in salvata["rig_check"]["constraint_on_root"], \
+        f"Pattern legacy non presente nella sezione rig_check: {salvata}"
+    chiavi = set(salvata["rig_check"].keys())
+    assert chiavi == {"constraint_on_root", "missing_driver",
+                      "missing_switch", "orphan_poles"}, \
+        f"Chiavi rig_check diverse da ctrl_def.rig_check: {chiavi}"
 
 
 def test_end_to_end_full_production_workflow():
@@ -4782,6 +5030,714 @@ def test_bone_browser_filter():
         "bone_filter non deve entrare nei preset utente"
 
 
+def test_preset_v052_fixture_ripristina_default():
+    """Compatibilita' preset (V2): la fixture 0.5.2 applicata a impostazioni
+    sporche ripristina al default dichiarato le chiavi assenti dal JSON."""
+    _reset()
+    mod = _addon_module()
+    stg = bpy.context.scene.ctrl_def_settings
+    # Default dichiarati su CTRLDEF_PG_settings, letti da una scena factory
+    # fresca: sono la fonte di verita' del test. Devono coincidere con il
+    # specchio _SETTINGS_DEFAULTS del modulo, altrimenti il reset non e'
+    # allineato alle dichiarazioni.
+    default_freschi = {chiave: getattr(stg, chiave)
+                       for chiave in mod._SETTINGS_KEYS}
+    for chiave, valore in default_freschi.items():
+        assert mod._SETTINGS_DEFAULTS[chiave] == valore, \
+            (f"_SETTINGS_DEFAULTS['{chiave}']="
+             f"{mod._SETTINGS_DEFAULTS[chiave]!r} deriva dal default "
+             f"dichiarato {valore!r}")
+    # Si sporcano tutte le proprieta' con valori non-default (pipeline_mode
+    # prima dei prefissi: la sua callback di update li riscrive).
+    stg.pipeline_mode = "DEF_ORG_MCH_CTRL"
+    stg.prefix_def = "OS_"
+    stg.prefix_ctrl = "CTRL_"
+    stg.widget_name = "Sphere"
+    stg.scale = 2.5
+    stg.parent = "ROOT"
+    stg.mirror = True
+    stg.lock_mch_org = False
+    stg.ik_align_world_y = False
+    stg.ik_create_pole = True
+    stg.ik_chain_length = 8
+    stg.ik_pole_source = "MESH"
+    stg.ik_target_space = "LOCAL"
+
+    fixture = os.path.join(_REPO_ROOT, "tests", "fixtures", "preset_0.5.2.json")
+    assert os.path.isfile(fixture), f"Fixture preset mancante: {fixture}"
+    with open(fixture, "r", encoding="utf-8") as file_fixture:
+        preset = json.load(file_fixture)
+    assert 0 < len(preset) < len(mod._SETTINGS_KEYS), \
+        "La fixture deve avere almeno una chiave mancante per esercitare il reset"
+    res = bpy.ops.ctrl_def.load_preset(filepath=fixture)
+    assert res == {'FINISHED'}, f"load_preset fixture fallito: {res}"
+    for chiave, valore in preset.items():
+        attuale = getattr(stg, chiave)
+        # Le proprieta' float passano da float32: confronto con tolleranza
+        if isinstance(valore, float) or isinstance(attuale, float):
+            assert abs(attuale - valore) < 1e-5, \
+                (f"chiave {chiave!r} del preset non applicata: "
+                 f"{attuale!r} invece di {valore!r}")
+        else:
+            assert attuale == valore, \
+                (f"chiave {chiave!r} del preset non applicata: "
+                 f"{attuale!r} invece di {valore!r}")
+    for chiave in mod._SETTINGS_KEYS:
+        if chiave in preset:
+            continue
+        assert getattr(stg, chiave) == default_freschi[chiave], \
+            (f"chiave {chiave!r} assente dal preset non e' tornata al default "
+             f"dichiarato: {getattr(stg, chiave)!r} invece di "
+             f"{default_freschi[chiave]!r}")
+
+
+def test_preset_chiavi_sconosciute_ignorate():
+    """Compatibilita' preset (V2): le chiavi sconosciute del JSON vengono
+    ignorate senza crash e nominate nel report (metadati esclusi)."""
+    _reset()
+    mod = _addon_module()
+    stg = bpy.context.scene.ctrl_def_settings
+    cartella = tempfile.mkdtemp(prefix="ctrl_def_preset_sconosciute_")
+    percorso = os.path.join(cartella, "preset_sconosciute.json")
+    with open(percorso, "w", encoding="utf-8") as file_out:
+        json.dump({"widget_name": "Cube", "scale": 1.7,
+                   "shape_rot": [0.0, 0.5, 0.0], "legacy_color": "red",
+                   "version": "0.5.2"}, file_out)
+    res = bpy.ops.ctrl_def.load_preset(filepath=percorso)
+    assert res == {'FINISHED'}, \
+        f"load_preset con chiavi sconosciute non deve fallire: {res}"
+    assert stg.widget_name == "Cube", \
+        (f"valore valido non applicato accanto a chiavi sconosciute: "
+         f"{stg.widget_name!r}")
+    assert abs(stg.scale - 1.7) < 1e-4, \
+        f"scale valida non applicata: {stg.scale}"
+    # Le chiavi legacy/sconosciute non toccano nessuna proprieta'
+    assert not hasattr(stg, "shape_rot"), \
+        "una chiave sconosciuta non deve creare proprieta' sul PropertyGroup"
+
+    # Il report puro nomina le sconosciute in ordine, senza contare i metadati
+    # standard (version/_meta) e applicando le chiavi note restanti
+    report = mod._apply_settings_values(stg, {
+        "widget_name": "Sphere", "shape_rot": [0.0, 0.0, 0.0],
+        "legacy_color": "red", "version": "0.5.2", "_meta": {"lang": "it"}})
+    assert ("shape_rot" in report["unknown"]
+            and "legacy_color" in report["unknown"]), \
+        f"chiavi sconosciute non nominate nel report: {report['unknown']}"
+    assert ("version" not in report["unknown"]
+            and "_meta" not in report["unknown"]), \
+        f"i metadati standard non sono chiavi sconosciute: {report['unknown']}"
+    assert report["unknown"] == sorted(report["unknown"]), \
+        f"elenco sconosciute non ordinato: {report['unknown']}"
+
+
+def test_preset_completo_moderno_senza_avvisi():
+    """Compatibilita' preset (V2): un preset completo moderno si applica con
+    report pulito, senza chiavi mancanti, sconosciute o non valide."""
+    _reset()
+    mod = _addon_module()
+    stg = bpy.context.scene.ctrl_def_settings
+    valori = {"pipeline_mode": "DEF_MCH_CTRL", "prefix_def": "DEF_",
+              "prefix_ctrl": "CTRL_", "widget_name": "Arrow", "scale": 1.4,
+              "parent": "BONE", "mirror": True, "lock_mch_org": False,
+              "ik_align_world_y": False, "ik_create_pole": True,
+              "ik_chain_length": 4, "ik_pole_source": "MESH",
+              "ik_target_space": "OBJECT", "version": "0.6.0"}
+    cartella = tempfile.mkdtemp(prefix="ctrl_def_preset_moderno_")
+    percorso = os.path.join(cartella, "preset_moderno.json")
+    with open(percorso, "w", encoding="utf-8") as file_out:
+        json.dump(valori, file_out)
+    # Report puro: tutte le chiavi applicate, zero avvisi
+    report = mod._apply_settings_values(stg, valori)
+    assert report["reset_default"] == [], \
+        ("un preset completo non deve ripristinare default: "
+         f"{report['reset_default']}")
+    assert report["unknown"] == [], \
+        f"un preset moderno non ha chiavi sconosciute: {report['unknown']}"
+    assert report["invalid"] == [], \
+        f"un preset moderno non ha valori non validi: {report['invalid']}"
+    assert sorted(report["applied"]) == sorted(mod._SETTINGS_KEYS), \
+        f"chiavi applicate inattese: {report['applied']}"
+    res = bpy.ops.ctrl_def.load_preset(filepath=percorso)
+    assert res == {'FINISHED'}, f"load_preset moderno fallito: {res}"
+    assert stg.widget_name == "Arrow" and abs(stg.scale - 1.4) < 1e-4, \
+        f"preset moderno non applicato: {stg.widget_name!r} scale={stg.scale}"
+    assert (stg.pipeline_mode == "DEF_MCH_CTRL"
+            and stg.prefix_ctrl == "CTRL_"), \
+        (f"pipeline/prefissi non applicati: {stg.pipeline_mode!r} "
+         f"{stg.prefix_ctrl!r}")
+    assert (stg.ik_pole_source == "MESH"
+            and stg.ik_target_space == "OBJECT"), \
+        (f"opzioni IK non applicate: {stg.ik_pole_source!r} "
+         f"{stg.ik_target_space!r}")
+
+
+# ===========================================================================
+# V3 (ciclo v1.0.0) — Edge case IK/FK e bake totale
+# ===========================================================================
+
+def _rig_due_catene_v3(nome):
+    """Rig con due catene IK generate (braccio lungo +Z, gamba lungo -Z).
+
+    Restituisce (arm_obj, arm_data) con add_ik gia' eseguito su entrambe le
+    punte (hand.L e foot.L) e i vincoli CTRL_DEF_IK verificati.
+    """
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.parent = "CHAIN"
+    stg.ik_chain_length = 3
+    arm_obj, arm_data = _new_armature(nome)
+    bpy.ops.object.mode_set(mode='EDIT')
+    _build_chain(arm_data)
+    ebs = arm_data.edit_bones
+    gamba = [("DEF_thigh.L", (0, 0.5, 0.0), (0, 0.5, -0.5)),
+             ("DEF_shin.L", (0, 0.5, -0.5), (0, 0.5, -1.0)),
+             ("DEF_foot.L", (0, 0.5, -1.0), (0.4, 0.5, -1.0))]
+    padre = None
+    for n, h, t in gamba:
+        eb = ebs.new(n)
+        eb.head = Vector(h)
+        eb.tail = Vector(t)
+        eb.use_connect = False
+        if padre is not None:
+            eb.parent = padre
+        padre = eb
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(arm_obj, ("DEF_arm.L", "DEF_forearm.L", "DEF_hand.L",
+                             "DEF_thigh.L", "DEF_shin.L", "DEF_foot.L"))
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}, "generate fallito"
+    mod = _addon_module()
+    mod._ensure_armature_mode(bpy.context, arm_obj, 'POSE')
+    bpy.context.view_layer.update()
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("hand.L", "foot.L"), True)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.add_ik() == {'FINISHED'}, "add_ik fallito"
+    for tip in ("hand.L", "foot.L"):
+        con = arm_obj.pose.bones[tip].constraints.get("CTRL_DEF_IK")
+        assert con is not None, f"CTRL_DEF_IK assente su {tip}"
+    return arm_obj, arm_data
+
+
+def test_v3_1_snap_undo():
+    """V3.1: undo dopo snap_ik_to_fk e snap_fk_to_ik.
+
+    Entrambi gli operatori dichiarano REGISTER + UNDO, non lasciano side-effect
+    fuori dallo stato undoable (nessun vincolo lasciato muto, il target non
+    toccato da snap_ik_to_fk, i controller non toccati da snap_fk_to_ik) e il
+    ripristino dello stato scritto riporta la posa valutata esattamente a
+    quella precedente. In background bpy.ops.ed.undo non e' disponibile: la
+    verifica simula l'undo riportando indietro i matrix_basis scritti.
+    """
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.parent = "CHAIN"
+    arm_obj, arm_data = _new_armature("RigV3Undo")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _build_chain(arm_data)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(arm_obj, ("DEF_arm.L", "DEF_forearm.L", "DEF_hand.L"))
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}, "generate fallito"
+    mod = _addon_module()
+    mod._ensure_armature_mode(bpy.context, arm_obj, 'POSE')
+    bpy.context.view_layer.update()
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("hand.L",), True)
+    stg.ik_chain_length = 3
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.add_ik() == {'FINISHED'}, "add_ik fallito"
+
+    # 1) REGISTER + UNDO dichiarati su entrambi gli operatori (l'identificatore
+    # RNA registrato e' CTRL_DEF_OT_*: il prefisso del pacchetto diventa "_")
+    for rna_name in ("CTRL_DEF_OT_snap_ik_to_fk", "CTRL_DEF_OT_snap_fk_to_ik"):
+        cls = getattr(bpy.types, rna_name, None)
+        assert cls is not None, f"classe {rna_name} non registrata"
+        opzioni = set(getattr(cls, "bl_options", ()) or ())
+        assert {'REGISTER', 'UNDO'} <= opzioni, \
+            f"{rna_name}: bl_options={sorted(opzioni)} senza REGISTER+UNDO"
+
+    def _eval_tr(nome):
+        dg = bpy.context.evaluated_depsgraph_get()
+        dg.update()
+        return arm_obj.evaluated_get(dg).pose.bones[nome].matrix.translation.copy()
+
+    def _basis_tutte():
+        return {pb.name: pb.matrix_basis.copy() for pb in arm_obj.pose.bones}
+
+    def _nessun_vincolo_muto():
+        for pb in arm_obj.pose.bones:
+            for con in pb.constraints:
+                if con.type == 'IK' and getattr(con, "mute", False):
+                    return False
+        return True
+
+    # --- snap_ik_to_fk: tocca solo i basis dei controller della catena ---
+    pb_ik = arm_obj.pose.bones["IK_hand.L"]
+    pb_ik.location = (0.4, 0.1, -0.2)
+    bpy.context.view_layer.update()
+    pre_vis = _eval_tr("hand.L")
+    pre_basis = _basis_tutte()
+    assert bpy.ops.ctrl_def.snap_ik_to_fk() == {'FINISHED'}, "snap_ik_to_fk fallito"
+    bpy.context.view_layer.update()
+    assert (_eval_tr("hand.L") - pre_vis).length < 1e-4, \
+        "snap_ik_to_fk ha sporcato la posa visiva della catena"
+    assert _nessun_vincolo_muto(), "snap_ik_to_fk ha lasciato vincoli IK muti"
+    assert _matrici_vicine(_basis_tutte()["IK_hand.L"], pre_basis["IK_hand.L"]), \
+        "snap_ik_to_fk ha mutato il basis del target IK"
+    # mini-undo: si riportano indietro i basis scritti dall'operatore
+    for pb in arm_obj.pose.bones:
+        pb.matrix_basis = pre_basis[pb.name].copy()
+    bpy.context.view_layer.update()
+    assert (_eval_tr("hand.L") - pre_vis).length < 1e-4, \
+        "il ripristino dello stato undoable non riporta la posa precedente"
+
+    # --- snap_fk_to_ik: tocca solo il basis del target (e del pole) ---
+    pre_vis2 = _eval_tr("hand.L")
+    pre_basis2 = _basis_tutte()
+    assert bpy.ops.ctrl_def.snap_fk_to_ik() == {'FINISHED'}, "snap_fk_to_ik fallito"
+    bpy.context.view_layer.update()
+    assert not _matrici_vicine(_basis_tutte()["IK_hand.L"], pre_basis2["IK_hand.L"]), \
+        "snap_fk_to_ik non ha spostato il target IK"
+    for n in ("arm.L", "forearm.L", "hand.L"):
+        assert _matrici_vicine(_basis_tutte()[n], pre_basis2[n]), \
+            f"snap_fk_to_ik ha mutato il basis del controller {n}"
+    assert _nessun_vincolo_muto(), "snap_fk_to_ik ha lasciato vincoli IK muti"
+    # mini-undo: il target torna dove era prima dell'operatore e la posa con lui
+    arm_obj.pose.bones["IK_hand.L"].matrix_basis = pre_basis2["IK_hand.L"].copy()
+    bpy.context.view_layer.update()
+    assert (_eval_tr("hand.L") - pre_vis2).length < 1e-4, \
+        "l'undo del target non ripristina esattamente la posa precedente"
+
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+
+def test_v3_2_preset_pole_roundtrip():
+    """V3.2: preset con ik_create_pole=True: round-trip save/load, add_ik con
+    pole target creato e snap IK<->FK con pole attivo."""
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.parent = "CHAIN"
+    arm_obj, arm_data = _new_armature("RigV3Pole")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _build_chain(arm_data)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(arm_obj, ("DEF_arm.L", "DEF_forearm.L", "DEF_hand.L"))
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}, "generate fallito"
+    # round-trip preset con pole attivo
+    stg.ik_create_pole = True
+    stg.ik_chain_length = 3
+    cartella = tempfile.mkdtemp(prefix="ctrl_def_v3_pole_")
+    percorso = os.path.join(cartella, "preset_pole.json")
+    assert bpy.ops.ctrl_def.save_preset(filepath=percorso) == {'FINISHED'}, \
+        "save_preset fallito"
+    with open(percorso, "r", encoding="utf-8") as file_in:
+        valori = json.load(file_in)
+    assert valori.get("ik_create_pole") is True, \
+        f"ik_create_pole non salvato nel preset: {valori.get('ik_create_pole')!r}"
+    stg.ik_create_pole = False
+    stg.ik_chain_length = 2
+    assert bpy.ops.ctrl_def.load_preset(filepath=percorso) == {'FINISHED'}, \
+        "load_preset fallito"
+    assert stg.ik_create_pole is True and stg.ik_chain_length == 3, \
+        (f"preset con pole non ripristinato: pole={stg.ik_create_pole} "
+         f"len={stg.ik_chain_length}")
+    # add_ik con pole attivo
+    mod = _addon_module()
+    mod._ensure_armature_mode(bpy.context, arm_obj, 'POSE')
+    bpy.context.view_layer.update()
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("hand.L",), True)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.add_ik() == {'FINISHED'}, "add_ik con pole fallito"
+    assert arm_data.bones.get("IK_hand.L_pole") is not None, \
+        "pole target non creato da add_ik"
+    con = arm_obj.pose.bones["hand.L"].constraints.get("CTRL_DEF_IK")
+    assert con is not None, "CTRL_DEF_IK assente dopo add_ik con pole"
+    assert con.pole_target == arm_obj and con.pole_subtarget == "IK_hand.L_pole", \
+        f"constraint senza pole: subtarget={getattr(con, 'pole_subtarget', None)!r}"
+
+    def _punta():
+        dg = bpy.context.evaluated_depsgraph_get()
+        dg.update()
+        ae = arm_obj.evaluated_get(dg)
+        pb = ae.pose.bones["hand.L"]
+        return ae.matrix_world @ (pb.matrix @ Vector((0.0, pb.bone.length, 0.0)))
+
+    # snap IK -> FK con pole attivo: il riferimento al pole resta
+    pb_ik = arm_obj.pose.bones["IK_hand.L"]
+    pb_ik.location = (0.4, -0.3, -0.2)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.snap_ik_to_fk() == {'FINISHED'}, \
+        "snap_ik_to_fk con pole fallito"
+    con_dopo = arm_obj.pose.bones["hand.L"].constraints.get("CTRL_DEF_IK")
+    assert con_dopo is not None and con_dopo.pole_subtarget == "IK_hand.L_pole", \
+        "snap_ik_to_fk ha perso il riferimento al pole"
+    # snap FK -> IK con pole: posa FK piegata, ritorno a IK stabile
+    con_dopo.influence = 0.0
+    pb_fore = arm_obj.pose.bones["forearm.L"]
+    pb_fore.rotation_mode = "XYZ"
+    pb_fore.rotation_euler = (0.55, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    punta_fk = _punta().copy()
+    assert bpy.ops.ctrl_def.snap_fk_to_ik() == {'FINISHED'}, \
+        "snap_fk_to_ik con pole fallito"
+    con_dopo.influence = 1.0
+    bpy.context.view_layer.update()
+    delta = (_punta() - punta_fk).length
+    assert delta < 1e-3, f"round-trip con pole non stabile: delta={delta:.6f}"
+    con_fin = arm_obj.pose.bones["hand.L"].constraints.get("CTRL_DEF_IK")
+    assert con_fin is not None and con_fin.pole_subtarget == "IK_hand.L_pole", \
+        "pole perso dopo snap_fk_to_ik"
+
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+
+def test_v3_3_catena_lunga():
+    """V3.3: catene oltre 3 bone (5 controller): add_ik, snap IK->FK,
+    snap FK->IK e rig_check senza troncare o fallire."""
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.parent = "CHAIN"
+    stg.ik_chain_length = 5
+    arm_obj, arm_data = _new_armature("RigV3Lunga")
+    bpy.ops.object.mode_set(mode='EDIT')
+    nomi_def = ["DEF_s1", "DEF_s2", "DEF_s3", "DEF_s4", "DEF_s5"]
+    z = 0.0
+    padre = None
+    for n in nomi_def:
+        eb = arm_data.edit_bones.new(n)
+        eb.head = Vector((0.0, 0.0, z))
+        eb.tail = Vector((0.0, 0.0, z + 0.4))
+        eb.use_connect = False
+        if padre is not None:
+            eb.parent = padre
+        padre = eb
+        z += 0.4
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(arm_obj, nomi_def)
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}, "generate fallito"
+    mod = _addon_module()
+    mod._ensure_armature_mode(bpy.context, arm_obj, 'POSE')
+    bpy.context.view_layer.update()
+    # con tutti e 5 i controller selezionati la catena si legge intera
+    _seleziona_posa(arm_obj, ("s1", "s2", "s3", "s4", "s5"), True)
+    bpy.context.view_layer.update()
+    catene = mod._selected_ctrl_chains(arm_obj)
+    assert catene == [["s1", "s2", "s3", "s4", "s5"]], \
+        f"catena di 5 letta male: {catene}"
+    # con il solo controller di punta selezionato add_ik risale i genitori
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("s5",), True)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.add_ik() == {'FINISHED'}, \
+        "add_ik su catena di 5 fallito"
+    con = arm_obj.pose.bones["s5"].constraints.get("CTRL_DEF_IK")
+    assert con is not None and con.type == 'IK', \
+        "CTRL_DEF_IK assente sulla catena lunga"
+    assert con.chain_count == 5, f"chain_count={con.chain_count} invece di 5"
+    assert arm_data.bones.get("IK_s5") is not None, \
+        "target IK della catena lunga assente"
+    operatori = sys.modules.get(mod.__package__ + ".ctrl_def_mods.ctrl_def_operators")
+    if operatori is None:
+        operatori = importlib.import_module(
+            mod.__package__ + ".ctrl_def_mods.ctrl_def_operators")
+    catene_ik = operatori._collect_ik_chains(arm_obj, mod._read_registry(arm_obj))
+    assert catene_ik == [["s1", "s2", "s3", "s4", "s5"]], \
+        f"_collect_ik_chains ha troncato la catena: {catene_ik}"
+
+    def _punta():
+        dg = bpy.context.evaluated_depsgraph_get()
+        dg.update()
+        ae = arm_obj.evaluated_get(dg)
+        pb = ae.pose.bones["s5"]
+        return ae.matrix_world @ (pb.matrix @ Vector((0.0, pb.bone.length, 0.0)))
+
+    # snap IK -> FK: la catena di 5 resta esattamente nella posa IK
+    pb_ik = arm_obj.pose.bones["IK_s5"]
+    pb_ik.location = (0.5, 0.2, -0.3)
+    bpy.context.view_layer.update()
+    punta_ik = _punta().copy()
+    _seleziona_posa(arm_obj, ("s1", "s2", "s3", "s4", "s5"), True)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.snap_ik_to_fk() == {'FINISHED'}, \
+        "snap_ik_to_fk su catena lunga fallito"
+    bpy.context.view_layer.update()
+    delta = (_punta() - punta_ik).length
+    assert delta < 1e-3, f"snap_ik_to_fk ha mosso la catena lunga: {delta:.6f}"
+    # snap FK -> IK: posa FK piegata al centro, ritorno a IK stabile
+    con.influence = 0.0
+    pb_s3 = arm_obj.pose.bones["s3"]
+    pb_s3.rotation_mode = "XYZ"
+    pb_s3.rotation_euler = (0.0, 0.5, 0.0)
+    bpy.context.view_layer.update()
+    punta_fk = _punta().copy()
+    assert bpy.ops.ctrl_def.snap_fk_to_ik() == {'FINISHED'}, \
+        "snap_fk_to_ik su catena lunga fallito"
+    con.influence = 1.0
+    bpy.context.view_layer.update()
+    delta = (_punta() - punta_fk).length
+    assert delta < 1e-3, \
+        f"round-trip FK->IK su catena lunga non stabile: {delta:.6f}"
+    # rig_check non fallisce sulla catena lunga
+    res_rc = bpy.ops.ctrl_def.rig_check()
+    assert res_rc == {'FINISHED'}, f"rig_check su catena lunga: {res_rc}"
+
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+
+def test_v3_4_due_catene_snap_indipendenti():
+    """V3.4: due catene IK con snap incrociato: lo snap di una catena non
+    sporca ne' rompe l'altra; con entrambe selezionate agisce su entrambe."""
+    arm_obj, arm_data = _rig_due_catene_v3("RigV3DueCatene")
+    mod = _addon_module()
+    mod._ensure_armature_mode(bpy.context, arm_obj, 'POSE')
+    bpy.context.view_layer.update()
+    # pose diverse sulle due catene
+    arm_obj.pose.bones["IK_hand.L"].location = (0.4, 0.1, -0.2)
+    arm_obj.pose.bones["IK_foot.L"].location = (-0.3, 0.2, 0.1)
+    bpy.context.view_layer.update()
+
+    def _basis(nome):
+        return arm_obj.pose.bones[nome].matrix_basis.copy()
+
+    def _eval_tr(nome):
+        dg = bpy.context.evaluated_depsgraph_get()
+        dg.update()
+        return arm_obj.evaluated_get(dg).pose.bones[nome].matrix.translation.copy()
+
+    vis_braccio = _eval_tr("hand.L")
+    vis_gamba = _eval_tr("foot.L")
+
+    # --- snap IK->FK con solo la catena braccio selezionata ---
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("arm.L", "forearm.L", "hand.L"), True)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.snap_ik_to_fk() == {'FINISHED'}
+    bpy.context.view_layer.update()
+    assert (_eval_tr("foot.L") - vis_gamba).length < 1e-4, \
+        "snap IK->FK del braccio ha mosso la gamba"
+    assert (_eval_tr("hand.L") - vis_braccio).length < 1e-4, \
+        "snap IK->FK non ha allineato il braccio alla sua posa IK"
+    # il basis della gamba resta quello di riposo (identita'): nessuna
+    # scrittura FK sulla catena non selezionata (il target IK_foot.L e'
+    # posto dal test stesso, quindi non e' in riposo: lo copre la fase 2)
+    for n in ("thigh.L", "shin.L", "foot.L"):
+        pb = arm_obj.pose.bones[n]
+        assert _matrici_vicine(pb.matrix_basis, Matrix()), \
+            f"snap IK->FK del braccio ha scritto il basis di {n}"
+
+    # --- snap FK->IK con solo il braccio selezionato: la gamba resta intatta ---
+    con_a = arm_obj.pose.bones["hand.L"].constraints.get("CTRL_DEF_IK")
+    con_a.influence = 0.0
+    pb_fore = arm_obj.pose.bones["forearm.L"]
+    pb_fore.rotation_mode = "XYZ"
+    pb_fore.rotation_euler = (0.35, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    pre_tutte = {pb.name: pb.matrix_basis.copy() for pb in arm_obj.pose.bones}
+    punta_fk = _coda_world_v3(arm_obj, "hand.L")
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("arm.L", "forearm.L", "hand.L"), True)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.snap_fk_to_ik() == {'FINISHED'}
+    con_a.influence = 1.0
+    bpy.context.view_layer.update()
+    for n, base in pre_tutte.items():
+        if n in ("arm.L", "forearm.L", "hand.L", "IK_hand.L"):
+            continue
+        assert _matrici_vicine(_basis(n), base), \
+            f"snap FK->IK del braccio ha mutato {n}"
+    delta = (_coda_world_v3(arm_obj, "hand.L") - punta_fk).length
+    assert delta < 1e-3, \
+        f"round-trip FK->IK del braccio non stabile: {delta:.6f}"
+    assert (_eval_tr("foot.L") - vis_gamba).length < 1e-4, \
+        "snap FK->IK del braccio ha mosso la gamba"
+    # il braccio e' ora nella posa FK del round-trip: si ricaptura il
+    # baseline prima della fase con entrambe le catene
+    vis_braccio = _eval_tr("hand.L")
+
+    # --- entrambe le catene selezionate: lo snap agisce su entrambe ---
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("arm.L", "forearm.L", "hand.L",
+                              "thigh.L", "shin.L", "foot.L"), True)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.snap_ik_to_fk() == {'FINISHED'}
+    bpy.context.view_layer.update()
+    # la gamba ora ha il basis scritto dalla sua posa IK (prima era a riposo)
+    gamba_scritta = arm_obj.pose.bones["foot.L"].matrix_basis.copy()
+    assert not _matrici_vicine(gamba_scritta, Matrix()), \
+        "con entrambe le catene selezionate la gamba non e' stata allineata"
+    assert (_eval_tr("foot.L") - vis_gamba).length < 1e-4, \
+        "snap IK->FK con entrambe le catene ha mosso la gamba"
+    assert (_eval_tr("hand.L") - vis_braccio).length < 1e-4, \
+        "snap IK->FK con entrambe le catene ha mosso il braccio"
+    # snap FK->IK su entrambe: i basis scritti coincidono con le pose IK,
+    # quindi i target restano al loro posto e nessuna catena si muove
+    pre_tutte2 = {pb.name: pb.matrix_basis.copy() for pb in arm_obj.pose.bones}
+    assert bpy.ops.ctrl_def.snap_fk_to_ik() == {'FINISHED'}
+    bpy.context.view_layer.update()
+    for n, base in pre_tutte2.items():
+        assert _matrici_vicine(_basis(n), base), \
+            f"snap FK->IK su entrambe ha mutato inattesamente {n}"
+    assert (_eval_tr("hand.L") - vis_braccio).length < 1e-4
+    assert (_eval_tr("foot.L") - vis_gamba).length < 1e-4
+
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+
+def _coda_world_v3(arm_obj, nome):
+    """Tail world valutata del pose bone indicato."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    dg.update()
+    ae = arm_obj.evaluated_get(dg)
+    pb = ae.pose.bones[nome]
+    return ae.matrix_world @ (pb.matrix @ Vector((0.0, pb.bone.length, 0.0)))
+
+
+def test_v3_5_bake_multicatena():
+    """V3.5: bake_ik_to_fk su tutte le catene selezionate in un colpo.
+
+    Con due catene IK e la sola catena braccio selezionata, il bake cuoce e
+    libera SOLO il braccio (constraint e driver), lasciando la gamba intatta;
+    la seconda passata libera la gamba. Con una sola catena il comportamento
+    resta quello dei test esistenti (bake della catena selezionata).
+    """
+    arm_obj, arm_data = _rig_due_catene_v3("RigV3BakeMulti")
+    mod = _addon_module()
+    mod._ensure_armature_mode(bpy.context, arm_obj, 'POSE')
+    bpy.context.view_layer.update()
+    arm_obj.pose.bones["IK_hand.L"].location = (0.4, 0.1, -0.2)
+    arm_obj.pose.bones["IK_foot.L"].location = (-0.3, 0.2, 0.1)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.apply_ik_fk() == {'FINISHED'}, "apply_ik_fk fallito"
+
+    def _eval_tr(nome):
+        dg = bpy.context.evaluated_depsgraph_get()
+        dg.update()
+        return arm_obj.evaluated_get(dg).pose.bones[nome].matrix.translation.copy()
+
+    vis_braccio = _eval_tr("hand.L")
+    vis_gamba = _eval_tr("foot.L")
+    scn = bpy.context.scene
+    scn.frame_start = 1
+    scn.frame_end = 1
+
+    # --- bake con solo la catena braccio selezionata ---
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("arm.L", "forearm.L", "hand.L"), True)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.bake_ik_to_fk() == {'FINISHED'}, \
+        "bake multi-catena fallito"
+    assert arm_obj.pose.bones["hand.L"].constraints.get("CTRL_DEF_IK") is None, \
+        "il bake non ha rimosso il constraint del braccio"
+    percorsi = {fc.data_path for fc in arm_obj.animation_data.drivers}
+    assert 'pose.bones["hand.L"].constraints["CTRL_DEF_IK"].influence' not in percorsi, \
+        "driver IK/FK del braccio lasciato orfano dal bake"
+    con_g = arm_obj.pose.bones["foot.L"].constraints.get("CTRL_DEF_IK")
+    assert con_g is not None, \
+        "il bake ha rimosso il constraint della catena NON selezionata"
+    assert 'pose.bones["foot.L"].constraints["CTRL_DEF_IK"].influence' in percorsi, \
+        "il bake ha rimosso il driver della catena NON selezionata"
+    bpy.context.view_layer.update()
+    assert (_eval_tr("hand.L") - vis_braccio).length < 1e-3, \
+        "il bake non ha conservato la posa del braccio"
+    assert (_eval_tr("foot.L") - vis_gamba).length < 1e-3, \
+        "il bake ha mosso la gamba non selezionata"
+
+    # --- seconda passata: bake della gamba restante ---
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("thigh.L", "shin.L", "foot.L"), True)
+    bpy.context.view_layer.update()
+    assert bpy.ops.ctrl_def.bake_ik_to_fk() == {'FINISHED'}, \
+        "bake della gamba fallito"
+    assert arm_obj.pose.bones["foot.L"].constraints.get("CTRL_DEF_IK") is None, \
+        "il bake non ha rimosso il constraint della gamba"
+    percorsi2 = {fc.data_path for fc in arm_obj.animation_data.drivers}
+    assert not any("influence" in p for p in percorsi2), \
+        f"driver IK/FK orfani dopo il bake completo: {sorted(percorsi2)}"
+    bpy.context.view_layer.update()
+    assert (_eval_tr("foot.L") - vis_gamba).length < 1e-3, \
+        "il bake della gamba non ha conservato la posa"
+
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+
+def test_i18n_items_dinamiche_ik_e_browser():
+    """I18N dinamica anche sulle enum IK/Browser (caccia bug v1.0.0, F5).
+
+    ik_pole_source, ik_target_space e bone_layer_filter usavano liste statiche
+    valutate una sola volta all'import: cambiando lingua le tendine restavano
+    nella lingua di avvio, violando la i18n dinamica promessa dalla Fase A
+    ("incluse le EnumProperty"). Ora devono usare callback _items_* con cache
+    e seguire la lingua corrente.
+    """
+    mod = _addon_module()
+    for nome in ("_items_ik_pole_source", "_items_ik_target_space",
+                 "_items_bone_layer_filter"):
+        assert hasattr(mod, nome), f"Callback {nome} mancante nel package"
+
+    # Prime voci = default storici (con callback il default e' l'indice 0)
+    assert mod._items_ik_pole_source(None, None)[0][0] == "BONE", \
+        f"Prima voce ik_pole_source: {mod._items_ik_pole_source(None, None)!r}"
+    assert mod._items_ik_target_space(None, None)[0][0] == "WORLD", \
+        f"Prima voce ik_target_space: {mod._items_ik_target_space(None, None)!r}"
+    assert mod._items_bone_layer_filter(None, None)[0][0] == "ALL", \
+        f"Prima voce bone_layer_filter: {mod._items_bone_layer_filter(None, None)!r}"
+
+    # La cache deve trattenere gli elenchi delle tre nuove callback (slot 3-5)
+    cache = getattr(mod, "_ITEMS_CACHE", None) or \
+        mod._items_ik_pole_source.__globals__["_ITEMS_CACHE"]
+    assert len(cache) >= 6, f"Cache items incompleta: {len(cache)} celle"
+    for slot in (3, 4, 5):
+        assert cache[slot], f"Cella {slot} della cache items vuota"
+
+    # Etichette IT/EN: si forza la lingua sostituendo tr() nello spazio dei
+    # nomi del modulo che definisce le callback (pattern dei test esistenti).
+    _globs_props = mod._items_ik_pole_source.__globals__
+    _tr_reale = _globs_props["tr"]
+
+    def _tr_forzato(lingua):
+        return lambda chiave, lang=None: _tr_reale(chiave, lingua)
+
+    try:
+        _globs_props["tr"] = _tr_forzato("it")
+        pole_it = {v[0]: v[1] for v in mod._items_ik_pole_source(None, None)}
+        space_it = {v[0]: v[1] for v in mod._items_ik_target_space(None, None)}
+        layer_it = {v[0]: v[1] for v in mod._items_bone_layer_filter(None, None)}
+        _globs_props["tr"] = _tr_forzato("en")
+        pole_en = {v[0]: v[1] for v in mod._items_ik_pole_source(None, None)}
+        space_en = {v[0]: v[1] for v in mod._items_ik_target_space(None, None)}
+        layer_en = {v[0]: v[1] for v in mod._items_bone_layer_filter(None, None)}
+    finally:
+        _globs_props["tr"] = _tr_reale
+
+    assert pole_it.get("MESH") == "Mesh / Vuoto", f"pole MESH IT: {pole_it}"
+    assert pole_en.get("MESH") == "Mesh / Empty", f"pole MESH EN: {pole_en}"
+    assert space_it.get("WORLD") == "Mondo", f"space WORLD IT: {space_it}"
+    assert space_en.get("WORLD") == "World", f"space WORLD EN: {space_en}"
+    assert space_it.get("LOCAL") == "Locale", f"space LOCAL IT: {space_it}"
+    assert space_en.get("LOCAL") == "Local", f"space LOCAL EN: {space_en}"
+    assert layer_it.get("ALL") == "Tutti", f"layer ALL IT: {layer_it}"
+    assert layer_en.get("ALL") == "All", f"layer ALL EN: {layer_en}"
+    assert layer_it.get("OTHER") == "Altro", f"layer OTHER IT: {layer_it}"
+    assert layer_en.get("OTHER") == "Other", f"layer OTHER EN: {layer_en}"
+    # Voci attese complete
+    assert [v[0] for v in mod._items_ik_target_space(None, None)] == \
+        ["WORLD", "LOCAL", "OBJECT"], "Voci ik_target_space inattese"
+    assert [v[0] for v in mod._items_bone_layer_filter(None, None)] == \
+        ["ALL", "DEF", "MCH", "ORG", "CTRL", "IK", "OTHER"], \
+        "Voci bone_layer_filter inattese"
+
+    # Le tre proprieta' devono dichiarare la callback, non una lista statica:
+    # si verifica sul sorgente del modulo proprieta'.
+    percorso_props = os.path.join(_REPO_ROOT, "ctrl_def_mods",
+                                  "ctrl_def_properties.py")
+    with open(percorso_props, "r", encoding="utf-8") as file_props:
+        sorgente = file_props.read()
+    for callback in ("_items_ik_pole_source", "_items_ik_target_space",
+                     "_items_bone_layer_filter"):
+        assert ("items=" + callback) in sorgente, \
+            f"{callback} non usata come items dinamico su ctrl_def_properties.py"
+
+
 if __name__ == "__main__":
     _TEST = (
         test_registration_elements,
@@ -4828,6 +5784,20 @@ if __name__ == "__main__":
         test_snap_fk_to_ik_roundtrip,
         test_pose_library_roundtrip,
         test_bone_browser_filter,
+        test_rig_check_legacy_constraint_on_root,
+        test_rig_check_driver_switch_mancanti,
+        test_rig_check_pole_orfano,
+        test_rig_check_migrate_roundtrip,
+        test_diagnose_includes_rig_check,
+        test_preset_v052_fixture_ripristina_default,
+        test_preset_chiavi_sconosciute_ignorate,
+        test_preset_completo_moderno_senza_avvisi,
+        test_v3_1_snap_undo,
+        test_v3_2_preset_pole_roundtrip,
+        test_v3_3_catena_lunga,
+        test_v3_4_due_catene_snap_indipendenti,
+        test_v3_5_bake_multicatena,
+        test_i18n_items_dinamiche_ik_e_browser,
     )
     _passati = 0
     _falliti = 0
