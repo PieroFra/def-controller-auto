@@ -4,19 +4,19 @@
 
 [![Blender](https://img.shields.io/badge/Blender-4.2%20LTS%20%E2%80%94%205.2%2B-blueviolet)](https://www.blender.org)
 [![Category](https://img.shields.io/badge/Category-Rigging-orange)](https://extensions.blender.org/)
-[![Version](https://img.shields.io/badge/version-0.6.0-brightgreen)](https://github.com/PieroFra/def-controller-auto/releases)
+[![Version](https://img.shields.io/badge/version-1.0.0-brightgreen)](https://github.com/PieroFra/def-controller-auto/releases)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue)](LICENSE)
 [![Blender Extensions](https://img.shields.io/badge/Blender_Extensions-ctrl--def-orange?logo=blender)](https://extensions.blender.org/add-ons/ctrl-def/)
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/PieroFra/badge.svg)](https://hub.xerj.org/contributors/PieroFra)
 [![Downloads](https://img.shields.io/github/downloads/PieroFra/def-controller-auto/total?label=downloads)](https://github.com/PieroFra/def-controller-auto/releases)
 
-Generate tracked, colored controller bones with **shared custom shapes** from the deformation chain (`DEF_`) in a single click: **Auto Rig Layers** (`v0.6.0`). multi-layer rigging pipelines (`DEF -> ORG -> MCH -> CTRL` and variants) with automatic, auto-hidden intermediate `ORG`/`MCH` layers, World `+Y`-aligned IK targets with automatic pole, a modular `ctrl_def_mods\` package and 1-click synergy with **A.C.T.D.** (Auto Copy Transforms DEF), with zero Dependency Cycles.
+Generate tracked, colored controller bones with **shared custom shapes** from the deformation chain (`DEF_`) in a single click: **Auto Rig Layers** (`v1.0.0`). multi-layer rigging pipelines (`DEF -> ORG -> MCH -> CTRL` and variants) with automatic, auto-hidden intermediate `ORG`/`MCH` layers, World `+Y`-aligned IK targets with automatic pole, a modular `ctrl_def_mods\` package and 1-click synergy with **A.C.T.D.** (Auto Copy Transforms DEF), with zero Dependency Cycles.
 
 | | |
 |---|---|
 | **Compatibility** | **Blender 4.2 LTS to 5.2+** |
 | **Category** | **Rigging** |
-| **Version** | **0.6.0** |
+| **Version** | **1.0.0** |
 | **Author** | **Pierfrancesco Diodato** |
 | **Type** | Add-on (installable ZIP or folder) |
 | **License** | GPL-3.0-or-later |
@@ -24,16 +24,29 @@ Generate tracked, colored controller bones with **shared custom shapes** from th
 
 ---
 
-## 🆕 What's New in v0.6.0
+## 🆕 What's New in v1.0.0
+
+The `1.0` is not "more features": it is the promise that rigs, presets and `.blend` files already in users' hands keep working.
 
 | Feature | What it does |
 |---|---|
-| **IK/FK switch** (`ctrl_def.apply_ik_fk`) | opt-in driver on every `CTRL_DEF_IK` influence, driven by the `ik_fk` custom property of the IK target (0 = FK, 1 = IK) |
-| **Snap FK → IK** (`ctrl_def.snap_fk_to_ik`) | moves the IK target, and the pole along the FK bend plane, onto the FK tip so switching back to IK keeps the pose |
-| **Pose Library CTRL** (`ctrl_def.save_pose` / `ctrl_def.load_pose`) | JSON save/load of controller poses (rot/loc/scale, frame-agnostic) with an optional `factor` 0..1 blend |
-| **Bone Browser** | case-insensitive search and layer filter (DEF/MCH/ORG/CTRL/IK/Other) in a collapsible panel section, read-only |
+| **IK Rig Check** (`ctrl_def.rig_check`) | read-only inspection of generated IK chains: constraints left on the chain root (legacy rigs ≤ 0.5.2), missing IK/FK drivers or switches, orphan poles; the same report feeds `ctrl_def.diagnose` |
+| **One-click migration** (`ctrl_def.rig_migrate`) | moves `CTRL_DEF_IK` constraints from the chain root to the tip, recreates missing IK/FK drivers and switches; idempotent, reports what it touched |
+| **Preset compatibility** | keys missing from an old preset JSON return to their declared default (with a warning listing them), unknown keys are ignored and named, invalid values are skipped: a 0.5.x preset always produces a fully defined state (fixture `preset_0.5.2.json` tested) |
+| **Multi-chain bake + IK/FK edge cases** | `ctrl_def.bake_ik_to_fk` bakes every selected chain in one pass (closing the 0.6 out-of-scope), snap and bake respect the Pose-Mode selection on multi-chain rigs, undo covered by tests |
+| **Dynamic IT/EN on every dropdown** | `ik_pole_source`, `ik_target_space` and `bone_layer_filter` now follow the Blender language at runtime like every other `EnumProperty` |
+| **GUI gate in the release checklist** | every release now passes a scripted interactive GUI gate (real Blender window, isolated profile) on top of the headless suite |
 
-Fixed in `v0.6.0`: IK chains now really bend (the constraint sat on the chain root, where Blender sees a chain of one bone, so the target could never bend it), the IK/FK driver is created on every chain instead of only the first, and the pose library stores the visual pose instead of the stale FK basis.
+## Promises of the 1.0
+
+- No rename or removal of properties, `bl_idname`, Bone Collections or registry keys: `0.5.x`/`0.6.x` presets and saved `.blend` files stay valid.
+- Every rig generated from `0.2.0` on is migratable in one click, with a report of what was moved (`ctrl_def.rig_migrate`).
+- Every release passes a visible GUI gate, on top of the headless tests.
+- Test counts in `README.md` and `CHANGELOG.md` are the ones from the log, not estimates: **69 tests** (61 functional + 8 snapshot/diff), **29 operators** in the `ctrl_def.*` namespace.
+
+### Historical: v0.6.0
+
+IK/FK switch driver on every chain (`ctrl_def.apply_ik_fk`), Snap FK → IK (`ctrl_def.snap_fk_to_ik`), Pose Library CTRL (`ctrl_def.save_pose` / `ctrl_def.load_pose`) and the Bone Browser with search and layer filter; `add_ik` now places the constraint on the chain tip so IK chains really bend. Details in the [Changelog](#-changelog).
 
 ### Historical: v0.3.0 pipeline (vs v0.2.0)
 
@@ -154,17 +167,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_tests.ps1
 blender --background --factory-startup --python scripts/run_ctrl_def_tests.py
 ```
 
-The runners print the suite verdict: `VERDETTO: OK passati=<n> falliti=0 totale=<n>` (exit code 0) or `VERDETTO: FAIL ...` (exit code 1). Last local result on Blender 5.2.0 LTS: `passati=35 falliti=0 totale=35` (gate `auto-suite-35-g2`; see `tests/test_out.txt`).
+The runners print the suite verdict: `VERDETTO: OK passati=<n> falliti=0 totale=<n>` (exit code 0) or `VERDETTO: FAIL ...` (exit code 1). Last local result on Blender 5.2.0 LTS: `passati=69 falliti=0 totale=69` (61 functional + 8 snapshot/diff; see `tests/test_out.txt`).
 
 ---
 
 ## 📦 Installable ZIP
 
-The installable package for `v0.6.0` is the **modular package**: the generated monolith plus the `ctrl_def_mods\` module folder, with no wrapping folder:
+The installable package for `v1.0.0` is the **modular package**: the generated entry point plus the `ctrl_def_mods\` module folder, with no wrapping folder:
 
 ```
-ctrl_def-0.6.0.zip
-├── __init__.py              (generated monolith)
+ctrl_def-1.0.0.zip
+├── __init__.py              (generated entry point: bl_info + re-exports)
 ├── blender_manifest.toml
 ├── README.md
 ├── LICENSE
@@ -182,7 +195,7 @@ ctrl_def-0.6.0.zip
 
 The release ZIP contains the English `README.md` only (the Italian version lives in the repository); each archive is accompanied by its `.sha256` checksum file in `dist\`.
 
-**Alternatively:** download [`ctrl_def-0.6.0.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v0.6.0/ctrl_def-0.6.0.zip) (with its `.sha256` checksum file) from the [v0.6.0 Release](https://github.com/PieroFra/def-controller-auto/releases/tag/v0.6.0). Installing from **Blender Extensions** remains the recommended way.
+**Alternatively:** download [`ctrl_def-1.0.0.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v1.0.0/ctrl_def-1.0.0.zip) (with its `.sha256` checksum file) from the [v1.0.0 Release](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.0.0). Installing from **Blender Extensions** remains the recommended way.
 
 **Official page on Blender Extensions:** <https://extensions.blender.org/add-ons/ctrl-def/>. The extension is approved and installable directly from Blender 4.2+: *Edit > Preferences > Get Extensions*, search **"DEF Controller Auto"** and click *Install*.
 
@@ -192,7 +205,7 @@ The release ZIP contains the English `README.md` only (the Italian version lives
 
 ## 🧰 Operators Reference
 
-All operation ids live in the `ctrl_def.*` namespace and are also reachable via *F3* search. UI labels and tooltips below match exactly what the add-on exposes (dynamically localized IT/EN):
+All 29 operation ids live in the `ctrl_def.*` namespace and are also reachable via *F3* search. UI labels and tooltips below match exactly what the add-on exposes (dynamically localized IT/EN):
 
 | Operator `bl_idname` | UI Label (EN) | Description (tooltip) |
 |---|---|---|
@@ -201,9 +214,20 @@ All operation ids live in the `ctrl_def.*` namespace and are also reachable via 
 | `ctrl_def.bind_actd` | Bind DEF to CTRL (ACTD) | Bind DEF bones to generated controllers via A.C.T.D. (if enabled) or native COPY_TRANSFORMS constraints |
 | `ctrl_def.add_ik` | Add IK Target | Create an IK target bone and IK constraint on the selected controller chain in Pose Mode (chain length 1-8, optional pole with BONE/MESH source via `ik_pole_source`) |
 | `ctrl_def.snap_ik_to_fk` | Snap IK to FK | Read the IK target matrix and write the resulting pose onto the registered FK controllers of the chain |
+| `ctrl_def.snap_fk_to_ik` | Snap FK to IK | Move the IK targets of the selected chains to the current FK pose so switching to IK keeps the pose |
+| `ctrl_def.apply_ik_fk` | Apply IK/FK Switch | Add the IK/FK switch driver to all existing IK constraints |
 | `ctrl_def.bake_ik_to_fk` | Bake IK to FK | Bake the IK pose onto the FK controllers frame range and remove the IK constraint at the end |
 | `ctrl_def.set_ik_target_space` | Set IK Target Space | Change the IK target space (World / Local / Object) with matrix compensation so the pose stays intact |
+| `ctrl_def.rig_check` | IK Rig Check | Inspect generated IK chains: constraint on the root (legacy rigs), missing IK/FK driver and switch, orphan poles. Read-only |
+| `ctrl_def.rig_migrate` | Migrate Rig IK | Move CTRL_DEF_IK constraints from the root to the chain tip and recreate missing IK/FK drivers and switches; idempotent |
+| `ctrl_def.rig_score` | Rig Score | Evaluate the rig with 30 checks in 5 categories and a synthetic score out of 30 |
+| `ctrl_def.manifest` | Structure Manifest | Write a structural JSON snapshot of the rig (registry, hierarchy, constraints, IK, deform) |
+| `ctrl_def.manifest_diff` | Manifest Diff | Compare the manifest snapshot against the current rig and warn about drift |
 | `ctrl_def.diagnose` | Diagnose Rig | Check selected DEF bones before generation (zero-length, missing mirror, collisions, cycles) |
+| `ctrl_def.handoff_animator` | Handoff to Animator | Hand the rig to the animator in one click (CTRLS visible, DEF hidden, MCH/ORG locked) |
+| `ctrl_def.restore_rigger` | Restore Rigger | Restore the rigger state saved by the handoff, reversibly |
+| `ctrl_def.save_pose` | Save CTRL Pose | Save the CTRL controller poses to a JSON pose file (rot/loc/scale, frame-agnostic) |
+| `ctrl_def.load_pose` | Load CTRL Pose | Load controller poses from a JSON pose file with an optional blend factor |
 | `ctrl_def.apply_preset` | Apply Preset | Apply the selected preset to the panel settings |
 | `ctrl_def.export_json` | Export JSON | Export the active armature CTRL->DEF mapping to JSON |
 | `ctrl_def.export_csv` | Export CSV | Export the active armature CTRL->DEF mapping to CSV |
@@ -217,16 +241,26 @@ All operation ids live in the `ctrl_def.*` namespace and are also reachable via 
 
 ---
 
-## ⚠️ Known Limitations & Roadmap (post `v0.6.0`)
+## ⚠️ Known Limitations & Roadmap (post `v1.0.0`)
 
-- Rigger-oriented workflows support **FK** chains and IK on 2-3 controller chains (`ctrl_def.add_ik`); switch (`ctrl_def.apply_ik_fk`), snap in both directions and bake IK→FK (`ctrl_def.bake_ik_to_fk`) are implemented. What is still missing: baking **every** chain in one click, and a one-click **migration** of rigs generated before `v0.6.0` (their `CTRL_DEF_IK` constraint sits on the chain root and only a re-run of `add_ik` moves it to the tip). Both are part of the `v1.0.0` cycle.
-- Widgets rely on the optional **Bone Widget** extension (the plugin menu links directly to it); a built-in widget library is a `v1.0.0` scope decision, not a promise.
-- Automated verification covers generation, naming, FK hierarchy, presets, A.C.T.D. binding, IK targets, pre-flight diagnostics, JSON/CSV export, pose library and registry entries; the full UI is measured by a deterministic probe (`flagged=0`), not by a human pass on every release.
-- The `v1.0.0` plan (stability promise, preset compatibility, GUI gate inside the release checklist) is written in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+- Rigger-oriented workflows support **FK** chains and IK on controller chains up to 8 bones (`ctrl_def.add_ik`); switch (`ctrl_def.apply_ik_fk`), snap in both directions and multi-chain bake IK→FK (`ctrl_def.bake_ik_to_fk`) are implemented. Rigs generated before `0.6.0` (constraint on the chain root) are detected by `ctrl_def.rig_check` and fixed by `ctrl_def.rig_migrate` in one click.
+- Widgets rely on the optional **Bone Widget** extension (the plugin menu links directly to it); a built-in widget library remains explicitly out of scope in `v1.0.0`.
+- Space switching is confined to the generated `CTRL_DEF_IK` constraint; generic space switching on arbitrary user constraints is not covered.
+- Automated verification covers generation, naming, FK hierarchy, presets, A.C.T.D. binding, IK targets, pre-flight diagnostics, JSON/CSV export, pose library and registry entries; the full UI is measured by a deterministic probe (`flagged=0`) **and** every release passes a scripted GUI gate in a real Blender window (isolated profile, `GUI_GATE_OK` verdict).
+- Future plans are written in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ---
 
 ## 📋 Changelog
+
+### `v1.0.0`: Stability, migration and kept promises
+- **IK Rig Check** (`ctrl_def.rig_check`): read-only inspection of generated IK chains (legacy constraint on the root, missing drivers/switches, orphan poles), also surfaced inside `ctrl_def.diagnose`.
+- **One-click migration** (`ctrl_def.rig_migrate`): moves `CTRL_DEF_IK` constraints to the chain tip, recreates missing IK/FK drivers and switches; idempotent, with a report of what it touched.
+- **Preset compatibility**: missing keys return to declared defaults (with a warning), unknown keys are ignored and named, invalid values skipped; fixture `preset_0.5.2.json` tested round-trip.
+- **Multi-chain bake**: `ctrl_def.bake_ik_to_fk` bakes every selected chain in one pass; snap and bake respect the Pose-Mode selection.
+- **Dynamic IT/EN** on `ik_pole_source`, `ik_target_space` and `bone_layer_filter` (previously frozen at import time).
+- **GUI gate in the release checklist**: every release passes a scripted gate in a real Blender window.
+- 69 tests green (61 functional + 8 snapshot/diff).
 
 ### `v0.4.0`: IK Chain & Space Switching
 - **IK chain length**: `ik_chain_length` (1-8) on the selected controller chain.
@@ -289,7 +323,7 @@ What rigging workflow is still slowing you down? Open an issue with the step you
 
 ## Known Limitations / Compatibility
 
-This addon supports Blender 4.2 LTS through 5.2+. IK/FK switching, snap in both directions and bake IK→FK ship in `v0.6.0`; rigs generated with an earlier version keep their `CTRL_DEF_IK` constraint on the chain root until `ctrl_def.add_ik` is run again, and the one-click migration is planned for `v1.0.0`. Binding with A.C.T.D. requires A.C.T.D. to be installed. Pre-flight diagnostics check for zero-length DEF bones, missing L/R mirrors, and non-DEF naming collisions.
+This addon supports Blender 4.2 LTS through 5.2+. IK/FK switching, snap in both directions, multi-chain bake IK→FK (`v1.0.0`) and the one-click migration of rigs generated before `0.6.0` (`ctrl_def.rig_check` / `ctrl_def.rig_migrate`) ship in the current release: presets and `.blend` files saved with `0.5.x`/`0.6.x` remain valid. Binding with A.C.T.D. requires A.C.T.D. to be installed. Pre-flight diagnostics check for zero-length DEF bones, missing L/R mirrors, and non-DEF naming collisions.
 
 ## Credits / Support / Report a bug
 

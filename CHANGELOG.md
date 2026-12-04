@@ -3,6 +3,26 @@
 Tutte le modifiche notevoli di questo progetto verranno documentate in questo
 file. Il formato si basa su [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.0.0] - 2026-12-04
+
+### Added
+- IK Rig Check (`ctrl_def.rig_check`): ispezione di sola lettura delle catene IK generate — constraint `CTRL_DEF_IK` lasciato sul root della catena (eredita ≤ 0.5.2, dove l'IK non piega mai), driver e switch IK/FK mancanti, pole orfani o pendenti. Lo stesso report entra come sezione dedicata in `ctrl_def.diagnose`.
+- Migrazione one-click (`ctrl_def.rig_migrate`): sposta i vincoli `CTRL_DEF_IK` dal root alla punta della catena preservando target, subtarget, pole, `chain_count` e `influence`, rimuove il driver orfano della vecchia posizione, ricrea custom property `ik_fk` e driver dove mancano; idempotente e con report JSON di ciò che ha toccato. Ogni rig generato dalla 0.2.0 in poi è migrabile a un click.
+- Compatibilità dei preset (V2): le chiavi di `_SETTINGS_KEYS` assenti da un JSON di preset tornano al default dichiarato con un avviso che le elenca; le chiavi sconosciute vengono ignorate e nominate; i valori invalidi (enum obsoleti, tipi sbagliati) vengono saltati senza far fallire il resto. Fixture versionata `tests/fixtures/preset_0.5.2.json` testata round-trip.
+- Bake multi-catena (V3, chiude il fuori perimetro 0.6): `ctrl_def.bake_ik_to_fk` cuoce tutte le catene selezionate in Pose Mode in un colpo; snap e bake rispettano la selezione (senza selezione valgono tutte, comportamento precedente per script e flussi).
+- Gate GUI nella checklist di release (V4): ogni release passa un gate scriptato in una finestra Blender reale (profilo isolato temporaneo) con verdetto verbatim `GUI_GATE_OK`, oltre ai test headless e al probe UI.
+
+### Fixed
+- I18N dinamica completata anche sulle enum IK/Browser: `ik_pole_source`, `ik_target_space` e `bone_layer_filter` usavano liste statiche valutate una sola volta all'import, quindi cambiando lingua le tendine restavano nella lingua di avvio; ora usano callback `_items_*` con cache come tutte le altre.
+- Pulizia del driver IK/FK orfano dopo il bake: il driver puntava al constraint rimosso e restava come fcurve fantasma sull'armatura (segnalato da rig_check).
+- Caccia bug edge case (V4) su V1+V2+V3: armature vuote, rig senza constraint, registro con bone mancanti o JSON corrotto, `rig_check`/`rig_migrate` su rig senza DEF, `load_preset` su file vuoto/corrotto/non-preset, `bake_ik_to_fk` senza action attiva — nessun crash, comportamenti di fallback verificati con 8 probe dedicati.
+
+### Compatibility
+- Nessun rename o rimozione di proprietà, `bl_idname`, Bone Collection o chiavi di registro: i preset `0.5.x`/`0.6.x` e i `.blend` salvati restano validi.
+
+### Tests
+- 69 test verdi (61 funzionali + 8 snapshot/diff), Blender 4.2 LTS e 5.2, ubuntu + windows; probe UI `flagged=0` IT/EN; gate GUI `GUI_GATE_OK | steps=14 | failed=0 | errors_warnings=0`.
+
 ## [0.6.0] - 2026-11-30
 
 ### Added

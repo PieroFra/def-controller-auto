@@ -1,0 +1,13 @@
+{
+  "pipeline_mode": "DEF_CTRL",
+  "prefix_def": "DEF_",
+  "prefix_ctrl": "",
+  "widget_name": "Cube",
+  "scale": 0.8,
+  "parent": "CHAIN",
+  "mirror": true,
+  "lock_mch_org": true,
+  "ik_align_world_y": true,
+  "ik_create_pole": false,
+  "ik_chain_length": 3
+}

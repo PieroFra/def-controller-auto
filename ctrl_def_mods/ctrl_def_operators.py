@@ -457,14 +457,285 @@ class CTRLDEF_OT_diagnose(Operator):
             return {'CANCELLED'}
         stg = context.scene.ctrl_def_settings
         diagnosi = _diagnose_def_selection(arm, stg)
+        # Sezione dedicata V1: lo stato delle catene IK generate entra nel
+        # report della diagnostica (constraint sul root, driver/switch
+        # mancanti, pole orfani), con le stesse chiavi di ctrl_def.rig_check.
+        diagnosi["rig_check"] = _rig_check_findings(arm)
         arm["_ctrl_def_last_diagnosis"] = json.dumps(diagnosi)
         totale = (len(diagnosi["zero_length"]) + len(diagnosi["missing_mirror"])
                   + len(diagnosi["name_collisions"])
-                  + (1 if diagnosi["parent_def_cycle"] else 0))
+                  + (1 if diagnosi["parent_def_cycle"] else 0)
+                  + sum(len(voci) for voci in diagnosi["rig_check"].values()))
         if totale == 0:
             self.report({'INFO'}, tr("msg.diag_ok"))
         else:
             self.report({'WARNING'}, tr("msg.diag_issues") + ": " + str(totale))
+        return {'FINISHED'}
+
+
+# ===========================================================================
+# Rig Check: ispezione catene IK generate + migrazione one-click (V1, v1.0.0)
+# ===========================================================================
+def _rig_check_pole_names(arm):
+    """Nomi dei bone candidati pole target generati dall'addon (suffix _pole)
+    o con prefisso POLE_: sono i soli che il check considera orfani."""
+    nomi = []
+    for b in arm.data.bones:
+        if b.name.startswith("POLE_") or b.name.endswith("_pole"):
+            nomi.append(b.name)
+    return nomi
+
+
+def _rig_check_findings(arm, registro=None):
+    """Ispezione di sola lettura delle catene IK generate da CTRL_DEF.
+
+    Restituisce un dizionario JSON-serializzabile con quattro liste di nomi:
+    - constraint_on_root: vincoli CTRL_DEF_IK sulla radice della catena
+      invece che sulla punta (eredita <= 0.5.2: Blender vede una catena di
+      un solo bone e l'IK non piega mai);
+    - missing_driver: catene senza driver sull'influence del vincolo;
+    - missing_switch: catene senza la custom property "ik_fk" sul target IK;
+    - orphan_poles: pole target mai referenziati da un vincolo CTRL_DEF_IK
+      oppure pole_subtarget che punta a un bone inesistente.
+    """
+    vuoto = {"constraint_on_root": [], "missing_driver": [],
+             "missing_switch": [], "orphan_poles": []}
+    if arm is None or getattr(arm, "type", None) != "ARMATURE":
+        return vuoto
+    if registro is None:
+        registro = _read_registry(arm)
+    if not isinstance(registro, dict):
+        registro = {}
+    findings = {chiave: [] for chiave in vuoto}
+    referenziati = set()
+    for pb in arm.pose.bones:
+        con = pb.constraints.get("CTRL_DEF_IK")
+        if con is None or getattr(con, "type", "") != 'IK':
+            continue
+        # 1) Constraint sulla radice invece che sulla punta. Segnale primario:
+        # la convenzione dei nomi (subtarget "IK_<punta>"): i rig legacy
+        # <= 0.5.2 usano lo stesso nome di target, quindi se il subtarget non
+        # corrisponde al pose bone vincolato il constraint non sta sulla punta.
+        # Fallback (subtarget senza convenzione): un pose bone registrato con
+        # figli registrati non e' mai la punta della catena.
+        figli_registrati = any(c.name in registro
+                               for c in getattr(pb.bone, "children", []))
+        sub = getattr(con, "subtarget", "") or ""
+        tip_atteso = sub[len("IK_"):] if sub.startswith("IK_") else None
+        if tip_atteso is not None:
+            su_root = tip_atteso != pb.name
+        else:
+            su_root = figli_registrati
+        if su_root:
+            findings["constraint_on_root"].append(pb.name)
+        # 2) Driver sull'influence del vincolo (per pose bone: due catene
+        # hanno lo stesso nome di constraint, il solo nome non basta).
+        percorso = 'pose.bones["%s"].constraints["%s"].influence' % (pb.name, con.name)
+        anim = getattr(arm, "animation_data", None)
+        driver_presente = False
+        if anim is not None:
+            driver_presente = any(fc.data_path == percorso
+                                  for fc in anim.drivers)
+        if not driver_presente:
+            findings["missing_driver"].append(pb.name)
+        # 3) Custom property "ik_fk" sul pose bone target IK
+        tb = arm.pose.bones.get(sub) if sub else None
+        if tb is None or "ik_fk" not in tb:
+            findings["missing_switch"].append(pb.name)
+        # Pole: referenziati (candidati all'orfinita' piu' avanti) o pendenti
+        pole_sub = getattr(con, "pole_subtarget", "") or ""
+        if pole_sub:
+            if arm.pose.bones.get(pole_sub) is None:
+                findings["orphan_poles"].append(pole_sub)
+            else:
+                referenziati.add(pole_sub)
+    for nome in _rig_check_pole_names(arm):
+        if nome not in referenziati and nome not in findings["orphan_poles"]:
+            findings["orphan_poles"].append(nome)
+    return findings
+
+
+def _rig_check_remove_driver(arm, percorso):
+    """Toglie il driver fcurve con quel data_path, se presente (bool).
+
+    Serve alla migrazione: il driver del vincolo spostato punta al pose bone
+    di origine e andrebbe lasciato come fcurve orfana sull'armatura.
+    """
+    anim = getattr(arm, "animation_data", None)
+    if anim is None:
+        return False
+    for fc in list(anim.drivers):
+        if fc.data_path == percorso:
+            try:
+                anim.drivers.remove(fc)
+                return True
+            except (RuntimeError, ValueError):
+                # Fallback esplicito: la fcurve resta, la migrazione prosegue
+                return False
+    return False
+
+
+def _rig_check_migrate(arm):
+    """Migrazione idempotente dei pattern legacy delle catene IK generate.
+
+    1) Sposta ogni CTRL_DEF_IK dal root alla punta della catena preservando
+       target, subtarget, pole_target, pole_subtarget, pole_angle,
+       chain_count, influence (il driver della vecchia posizione viene
+       rimosso e ricreato dalla logica condivisa di apply_ik_fk);
+    2) ricrea custom property "ik_fk" e driver su influence dove mancano.
+
+    Restituisce un report JSON-serializzabile:
+    - moved: bone da cui il vincolo e' stato spostato (o duplicato rimosso);
+    - drivers_added: punte con driver appena creato;
+    - switches_added: target IK con custom property appena creata;
+    - constraints: vincoli CTRL_DEF_IK totali dopo la migrazione.
+    Rieseguita su un rig gia' migrato non modifica nulla (liste vuote).
+    """
+    report = {"moved": [], "drivers_added": [], "switches_added": [],
+              "constraints": 0}
+    if arm is None or getattr(arm, "type", None) != "ARMATURE":
+        return report
+    registro = _read_registry(arm)
+    if not isinstance(registro, dict):
+        registro = {}
+
+    # Punte delle catene legacy ricostruite come fa _collect_ik_chains:
+    # usata solo quando il subtarget non segue la convenzione "IK_<punta>".
+    tip_da_catena = {}
+    for catena in _collect_ik_chains(arm, registro):
+        if len(catena) >= 2 and catena[0] in registro:
+            tip_da_catena.setdefault(catena[0], catena[-1])
+
+    spostamenti = []
+    for pb in arm.pose.bones:
+        con = pb.constraints.get("CTRL_DEF_IK")
+        if con is None or getattr(con, "type", "") != 'IK':
+            continue
+        figli_registrati = any(c.name in registro
+                               for c in getattr(pb.bone, "children", []))
+        sub = getattr(con, "subtarget", "") or ""
+        tip_atteso = sub[len("IK_"):] if sub.startswith("IK_") else None
+        if tip_atteso is not None:
+            su_root = tip_atteso != pb.name
+        else:
+            su_root = figli_registrati
+        if not su_root:
+            continue
+        tip = tip_atteso
+        if tip is None or arm.pose.bones.get(tip) is None:
+            tip = tip_da_catena.get(pb.name)
+        if tip and tip != pb.name and arm.pose.bones.get(tip) is not None:
+            spostamenti.append((pb, con, tip))
+
+    for pb_root, con, tip in spostamenti:
+        percorso = 'pose.bones["%s"].constraints["%s"].influence' % (
+            pb_root.name, con.name)
+        pbone = arm.pose.bones.get(tip)
+        vecchio = pbone.constraints.get("CTRL_DEF_IK")
+        if vecchio is not None or pbone is None:
+            # La punta ha gia' il suo vincolo: il duplicato sul root va solo
+            # rimosso, senza creare un secondo IK in conflitto.
+            if pb_root.constraints.get("CTRL_DEF_IK") is not None:
+                pb_root.constraints.remove(con)
+                report["moved"].append(pb_root.name)
+            continue
+        nuovo = pbone.constraints.new('IK')
+        nuovo.name = "CTRL_DEF_IK"
+        nuovo.target = con.target
+        nuovo.subtarget = con.subtarget
+        nuovo.pole_target = con.pole_target
+        nuovo.pole_subtarget = con.pole_subtarget
+        try:
+            nuovo.pole_angle = con.pole_angle
+        except (AttributeError, RuntimeError):
+            # Fallback esplicito: pole_angle al default del nuovo vincolo
+            pass
+        nuovo.chain_count = con.chain_count
+        nuovo.use_tail = getattr(con, "use_tail", True)
+        nuovo.influence = getattr(con, "influence", 1.0)
+        # Il driver del vincolo spostato punta al pose bone di origine: si
+        # toglie prima di rimuovere il constraint, altrimenti resta orfano.
+        _rig_check_remove_driver(arm, percorso)
+        pb_root.constraints.remove(con)
+        report["moved"].append(pb_root.name)
+
+    # 2) Driver e switch mancanti: si riusa la logica di apply_ik_fk
+    # (_ensure_ik_fk_driver crea anche la custom property se assente).
+    for pb in arm.pose.bones:
+        con = pb.constraints.get("CTRL_DEF_IK")
+        if con is None or getattr(con, "type", "") != 'IK':
+            continue
+        sub = getattr(con, "subtarget", "") or ""
+        tb = arm.pose.bones.get(sub) if sub else None
+        if _ensure_ik_fk_switch_property(tb):
+            report["switches_added"].append(sub)
+        percorso = 'pose.bones["%s"].constraints["%s"].influence' % (pb.name, con.name)
+        anim = getattr(arm, "animation_data", None)
+        presente = False
+        if anim is not None:
+            presente = any(fc.data_path == percorso for fc in anim.drivers)
+        if not presente:
+            _ensure_ik_fk_driver(arm, pb, con)
+            report["drivers_added"].append(pb.name)
+    report["constraints"] = sum(1 for pb in arm.pose.bones
+                                if pb.constraints.get("CTRL_DEF_IK") is not None)
+    return report
+
+
+class CTRLDEF_OT_rig_check(Operator):
+    """Ispezione di sola lettura delle catene IK generate da CTRL_DEF."""
+    bl_idname = "ctrl_def.rig_check"
+    bl_label = tr("op.rig_check")
+    bl_options = {'REGISTER'}
+
+    @classmethod
+    def description(cls, context, properties):
+        return tr("tip.op.rig_check")
+
+    def execute(self, context):
+        arm = context.active_object
+        if arm is None or arm.type != "ARMATURE":
+            self.report({'ERROR'}, tr("msg.no_armature"))
+            return {'CANCELLED'}
+        finding = _rig_check_findings(arm)
+        arm["_ctrl_def_last_rig_check"] = json.dumps(finding)
+        totale = sum(len(voci) for voci in finding.values())
+        if totale == 0:
+            self.report({'INFO'}, tr("msg.rig_check_ok"))
+        else:
+            self.report({'WARNING'}, tr("msg.rig_check_issues") + ": " + str(totale))
+        return {'FINISHED'}
+
+
+class CTRLDEF_OT_rig_migrate(Operator):
+    """Migrazione one-click dei pattern legacy: vincolo sulla punta, driver
+    e switch IK/FK ricreati. Idempotente."""
+    bl_idname = "ctrl_def.rig_migrate"
+    bl_label = tr("op.rig_migrate")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def description(cls, context, properties):
+        return tr("tip.op.rig_migrate")
+
+    def execute(self, context):
+        arm = context.active_object
+        if arm is None or arm.type != "ARMATURE":
+            self.report({'ERROR'}, tr("msg.no_armature"))
+            return {'CANCELLED'}
+        # I pose bone si modificano in Object/Pose Mode: si esce da Edit Mode
+        # dove le modifiche ai constraint non vengono applicate.
+        _ensure_armature_mode(context, arm, 'OBJECT')
+        report = _rig_check_migrate(arm)
+        arm["_ctrl_def_last_rig_migrate"] = json.dumps(report)
+        toccati = (len(report["moved"]) + len(report["drivers_added"])
+                   + len(report["switches_added"]))
+        if toccati == 0:
+            self.report({'INFO'}, tr("msg.rig_migrate_nothing"))
+        else:
+            self.report({'INFO'}, tr("msg.rig_migrate_done")
+                        % (len(report["moved"]), len(report["drivers_added"]),
+                           len(report["switches_added"])))
         return {'FINISHED'}
 
 
@@ -1583,6 +1854,31 @@ _SETTINGS_KEYS = ("pipeline_mode", "prefix_def", "prefix_ctrl", "widget_name",
                   "ik_align_world_y", "ik_create_pole", "ik_chain_length",
                   "ik_pole_source", "ik_target_space")
 
+# Default dichiarati su CTRLDEF_PG_settings (ctrl_def_properties.py), usati dal
+# caricamento preset per riportare al default le chiavi assenti dal JSON.
+# Per le EnumProperty con callback items il default e' la prima voce: i valori
+# qui sotto devono rispecchiare quelle dichiarazioni (lo verifica la suite con
+# una scena factory fresca, cosi' un eventuale drift non passa in silenzio).
+_SETTINGS_DEFAULTS = {
+    "pipeline_mode": "DEF_CTRL",
+    "prefix_def": "DEF_",
+    "prefix_ctrl": "",
+    "widget_name": "Circle",
+    "scale": 1.0,
+    "parent": "CHAIN",
+    "mirror": False,
+    "lock_mch_org": True,
+    "ik_align_world_y": True,
+    "ik_create_pole": False,
+    "ik_chain_length": 2,
+    "ik_pole_source": "BONE",
+    "ik_target_space": "WORLD",
+}
+
+# Metadati standard di un file CTRL_DEF (mapping, pose, export): non sono
+# impostazioni e non vanno nominati come chiavi sconosciute.
+_PRESET_META_KEYS = ("version", "_meta")
+
 
 def _settings_values(stg):
     """Dizionario dei valori correnti delle impostazioni (JSON-serializzabile)."""
@@ -1593,22 +1889,47 @@ def _settings_values(stg):
 
 
 def _apply_settings_values(stg, valori):
-    """Applica al PropertyGroup i valori del preset, ignorando chiavi ignote.
+    """Applica al PropertyGroup i valori del preset e riporta cosa ha toccato.
 
-    Un valore non valido (enum obsoleto, tipo sbagliato) viene saltato: un
-    preset vecchio non deve far fallire l'intero caricamento. Un payload che
-    non e' un dizionario lascia le impostazioni invariate.
+    Restituisce un report con quattro liste di nomi chiave:
+    - applied: chiavi presenti nel JSON e applicate con successo;
+    - reset_default: chiavi di _SETTINGS_KEYS assenti dal JSON, riportate al
+      default dichiarato su CTRLDEF_PG_settings (nessun valore stantio
+      lasciato dalla sessione corrente: un preset vecchio deve produrre uno
+      stato interamente definito);
+    - unknown: chiavi presenti nel JSON ma non note (nei metadati standard
+      _PRESET_META_KEYS comprese): ignorate, mai applicate;
+    - invalid: chiavi presenti ma con valore non valido (enum obsoleto, tipo
+      sbagliato): saltate, il resto del preset si applica senza fallire.
+
+    Un payload che non e' un dizionario lascia le impostazioni invariate e
+    restituisce liste vuote.
     """
+    report = {"applied": [], "reset_default": [], "unknown": [], "invalid": []}
     if not isinstance(valori, dict):
-        return stg
+        return report
     for chiave in _SETTINGS_KEYS:
         if chiave not in valori:
+            # Chiave assente dal preset: torna al default dichiarato.
+            if chiave not in _SETTINGS_DEFAULTS:
+                # Fallback esplicito: senza default dichiarato la chiave resta
+                # intatta e non viene contata come ripristinata.
+                continue
+            try:
+                setattr(stg, chiave, _SETTINGS_DEFAULTS[chiave])
+            except (TypeError, ValueError, AttributeError):
+                continue
+            report["reset_default"].append(chiave)
             continue
         try:
             setattr(stg, chiave, valori[chiave])
+            report["applied"].append(chiave)
         except (TypeError, ValueError, AttributeError):
-            continue
-    return stg
+            report["invalid"].append(chiave)
+    report["unknown"] = sorted(
+        chiave for chiave in valori
+        if chiave not in _SETTINGS_KEYS and chiave not in _PRESET_META_KEYS)
+    return report
 
 
 def _prepare_export(op, context):
@@ -1764,8 +2085,24 @@ class CTRLDEF_OT_load_preset(Operator, ImportHelper):
         if not any(k in valori for k in _SETTINGS_KEYS):
             self.report({'ERROR'}, tr("msg.export_failed") + ": " + self.filepath)
             return {'CANCELLED'}
-        _apply_settings_values(context.scene.ctrl_def_settings, valori)
-        self.report({'INFO'}, tr("msg.loaded") + ": " + self.filepath)
+        report = _apply_settings_values(context.scene.ctrl_def_settings, valori)
+        # Compatibilita preset (V2): chiavi assenti riportate al default e
+        # chiavi sconosciute ignorate vanno nominate all'utente, non taciute.
+        avvisi = []
+        if report["reset_default"]:
+            avvisi.append(tr("msg.preset_missing_keys") + ": "
+                          + ", ".join(report["reset_default"]))
+        if report["unknown"]:
+            avvisi.append(tr("msg.preset_unknown_keys") + ": "
+                          + ", ".join(report["unknown"]))
+        if report["invalid"]:
+            avvisi.append(tr("msg.preset_invalid_values") + ": "
+                          + ", ".join(report["invalid"]))
+        if avvisi:
+            self.report({'WARNING'}, tr("msg.loaded") + ": " + self.filepath
+                        + " | " + "; ".join(avvisi))
+        else:
+            self.report({'INFO'}, tr("msg.loaded") + ": " + self.filepath)
         return {'FINISHED'}
 
 
@@ -2314,6 +2651,31 @@ def _add_ik_target_chain(arm, bcoll_name, chain, pole=False, align_world_y=True,
     return creati
 
 
+def _ik_fk_switch_default():
+    """Valore iniziale dello switch IK/FK: segue il settaggio del pannello."""
+    default = 1.0
+    try:
+        scena = bpy.context.scene
+        if scena is not None and hasattr(scena, "ctrl_def_settings"):
+            default = float(getattr(scena.ctrl_def_settings, "ik_fk_switch", 1.0))
+    except Exception:
+        # Fallback esplicito: switch pieno IK (4.2/5.2)
+        default = 1.0
+    return default
+
+
+def _ensure_ik_fk_switch_property(tb):
+    """Custom property "ik_fk" sul pose bone target IK, se assente.
+
+    Restituisce True solo quando la property e' stata creata ora: cosi' la
+    migrazione puo' contare esattamente gli switch aggiunti. Idempotente.
+    """
+    if tb is None or "ik_fk" in tb:
+        return False
+    tb["ik_fk"] = _ik_fk_switch_default()
+    return True
+
+
 def _ensure_ik_fk_driver(arm, pb, con):
     """Driver su influence del vincolo IK: legge la custom property "ik_fk"
     del pose bone target IK (dominio pose, niente dependency cycle).
@@ -2329,23 +2691,17 @@ def _ensure_ik_fk_driver(arm, pb, con):
         # entrambe un constraint "CTRL_DEF_IK" e il solo nome non basta a
         # distinguere i driver (la seconda catena resterebbe senza).
         percorso = 'pose.bones["%s"].constraints["%s"].influence' % (pb.name, con.name)
-        if owner.animation_data is not None:
-            for fc in owner.animation_data.drivers:
-                if fc.data_path == percorso:
-                    return
         sub = getattr(con, "subtarget", "")
         tb = arm.pose.bones.get(sub) if sub else None
         if tb is None:
             return
-        if "ik_fk" not in tb:
-            default = 1.0
-            try:
-                scena = bpy.context.scene
-                if scena is not None and hasattr(scena, "ctrl_def_settings"):
-                    default = float(getattr(scena.ctrl_def_settings, "ik_fk_switch", 1.0))
-            except Exception:
-                pass
-            tb["ik_fk"] = default
+        # La property si ricrea anche quando il driver esiste gia': senza
+        # "ik_fk" il driver leggerebbe un path assente e l'IK resterebbe a 0.
+        _ensure_ik_fk_switch_property(tb)
+        if owner.animation_data is not None:
+            for fc in owner.animation_data.drivers:
+                if fc.data_path == percorso:
+                    return
         fc = con.driver_add("influence")
         drv = fc.driver
         drv.type = 'SCRIPTED'
@@ -2754,6 +3110,30 @@ def _collect_ik_chains(arm, data):
     return chains
 
 
+def _catene_da_selezione(arm, chains):
+    """Catene IK su cui operare, filtrate per selezione (V3, ciclo v1.0.0).
+
+    Snap e bake multi-catena devono agire solo sulle catene scelte
+    dall'utente: con due catene IK lo snap o il bake di una non deve toccare
+    l'altra. Una catena entra se almeno uno dei suoi bone e' selezionato in
+    Pose Mode. Se nessun bone delle catene e' selezionato si restituisce
+    l'elenco completo: gli script e i flussi che non gestiscono la selezione
+    mantengono il comportamento precedente. Restituisce (catene, filtrato).
+    """
+    if not chains:
+        return chains, False
+    selezionate = []
+    for catena in chains:
+        for nome in catena:
+            pb = arm.pose.bones.get(nome)
+            if pb is not None and _pose_bone_selected(pb):
+                selezionate.append(catena)
+                break
+    if not selezionate:
+        return chains, False
+    return selezionate, True
+
+
 class CTRLDEF_OT_snap_ik_to_fk(Operator):
     bl_idname = "ctrl_def.snap_ik_to_fk"
     bl_label = tr("op.snap_ik_to_fk")
@@ -2785,6 +3165,9 @@ class CTRLDEF_OT_snap_ik_to_fk(Operator):
         if not chains:
             self.report({'ERROR'}, tr("msg.no_ik_chain"))
             return {'CANCELLED'}
+        # V3: si allineano solo le catene selezionate; senza selezione valgono
+        # tutte (comportamento precedente per script e flussi vecchi).
+        chains, _ = _catene_da_selezione(arm, chains)
         visual_matrix = {}
         parent_visual_matrix = {}
         for chain in chains:
@@ -2862,6 +3245,9 @@ class CTRLDEF_OT_snap_fk_to_ik(Operator):
         if not chains:
             self.report({'ERROR'}, tr("msg.no_ik_chain"))
             return {'CANCELLED'}
+        # V3: si spostano i target solo delle catene selezionate; senza
+        # selezione valgono tutte (comportamento precedente).
+        chains, _ = _catene_da_selezione(arm, chains)
         mutati = []
         for chain in chains:
             # Il constraint IK sta sulla punta (0.6.0+); sui rig legacy
@@ -3149,6 +3535,22 @@ class CTRLDEF_OT_bake_ik_to_fk(Operator):
         if not chains:
             self.report({'ERROR'}, tr("msg.no_ik_chain"))
             return {'CANCELLED'}
+        # V3 (bake totale): si cuociono tutte le catene selezionate in un
+        # colpo; senza selezione valgono tutte (comportamento precedente).
+        chains, _ = _catene_da_selezione(arm, chains)
+        # Selezione originale da ripristinare a fine operazione (anche in
+        # caso di bake fallito): l'operatore deseleziona tutto per il bake
+        # NLA e non deve lasciare la selezione dell'utente distrutta.
+        selezione_pre = {}
+        try:
+            for pb in arm.pose.bones:
+                selezione_pre[pb.name] = _pose_bone_selected(pb)
+        except Exception as exc:
+            # Fallback esplicito: senza snapshot la selezione non viene
+            # ripristinata, il bake prosegue comunque.
+            selezione_pre = {}
+            self.report({'WARNING'},
+                        'Snapshot selezione non disponibile prima del bake: %s' % exc)
 
         # Seleziona i controller delle catene IK per il bake NLA.
         try:
@@ -3242,8 +3644,13 @@ class CTRLDEF_OT_bake_ik_to_fk(Operator):
             try:
                 for pb in arm.pose.bones:
                     _set_pose_bone_selected(pb, False)
-            except Exception:
-                pass
+                for nome, stato in selezione_pre.items():
+                    pb = arm.pose.bones.get(nome)
+                    if pb is not None:
+                        _set_pose_bone_selected(pb, stato)
+            except Exception as exc:
+                self.report({'WARNING'},
+                            'Ripristino selezione non riuscito: %s' % exc)
             self.report({'WARNING'}, "Bake IK->FK non riuscito: constraint IK mantenuti")
             return {'CANCELLED'}
 
@@ -3261,6 +3668,8 @@ class CTRLDEF_OT_bake_ik_to_fk(Operator):
                     con = pb.constraints.get("CTRL_DEF_IK")
                     if con is None:
                         continue
+                    percorso = 'pose.bones["%s"].constraints["%s"].influence' % (
+                        pb.name, con.name)
                     try:
                         pb.constraints.remove(con)
                     except Exception:
@@ -3271,13 +3680,21 @@ class CTRLDEF_OT_bake_ik_to_fk(Operator):
                                     pb.constraints.remove(c)
                         except Exception:
                             pass
+                    # V3: il driver dello switch IK/FK puntava al constraint
+                    # rimosso: senza questa pulizia resta un fcurve orfano
+                    # sull'armatura e i rig_check segnalano driver fantasma.
+                    _rig_check_remove_driver(arm, percorso)
         except Exception:
             pass
 
-        # Deselezione ripristino
+        # Deselezione e ripristino della selezione precedente al bake
         try:
             for pb in arm.pose.bones:
                 _set_pose_bone_selected(pb, False)
+            for nome, stato in selezione_pre.items():
+                pb = arm.pose.bones.get(nome)
+                if pb is not None:
+                    _set_pose_bone_selected(pb, stato)
         except Exception:
             pass
 
@@ -3288,7 +3705,7 @@ class CTRLDEF_OT_bake_ik_to_fk(Operator):
         except Exception:
             pass
 
-        self.report({'INFO'}, tr("msg.ik_created") + ": " + str(len(chains)))
+        self.report({'INFO'}, tr("msg.bake_chains") + ": " + str(len(chains)))
         return {'FINISHED'}
 
 

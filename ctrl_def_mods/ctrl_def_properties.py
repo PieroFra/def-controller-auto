@@ -71,6 +71,39 @@ def _items_pipeline(self, context):
     return _cache_items(2, voci)
 
 
+def _items_ik_pole_source(self, context):
+    """Sorgente del pole target IK (bone o mesh)."""
+    voci = [
+        ("BONE", tr("pole.bone"), ""),
+        ("MESH", tr("pole.mesh"), ""),
+    ]
+    return _cache_items(3, voci)
+
+
+def _items_ik_target_space(self, context):
+    """Space del target IK: World, Local o Oggetto."""
+    voci = [
+        ("WORLD", tr("space.world"), ""),
+        ("LOCAL", tr("space.local"), ""),
+        ("OBJECT", tr("space.object"), ""),
+    ]
+    return _cache_items(4, voci)
+
+
+def _items_bone_layer_filter(self, context):
+    """Filtro layer del Bone Browser."""
+    voci = [
+        ("ALL", tr("layer.all"), ""),
+        ("DEF", tr("layer.def"), ""),
+        ("MCH", tr("layer.mch"), ""),
+        ("ORG", tr("layer.org"), ""),
+        ("CTRL", tr("layer.ctrl"), ""),
+        ("IK", tr("layer.ik"), ""),
+        ("OTHER", tr("layer.other"), ""),
+    ]
+    return _cache_items(5, voci)
+
+
 def _on_pipeline_update(self, context):
     """Allinea i prefissi DEF/CTRL alla pipeline scelta.
 
@@ -184,11 +217,7 @@ class CTRLDEF_PG_settings(PropertyGroup):
     ik_pole_source: EnumProperty(
         name=tr("panel.ik_pole_source"),
         description=tr("tip.prop.ik_pole_source"),
-        items=[
-            ("BONE", tr("pole.bone"), ""),
-            ("MESH", tr("pole.mesh"), ""),
-        ],
-        default="BONE")
+        items=_items_ik_pole_source)
     # Lunghezza massima (in controller) di una catena IK generata con add_ik:
     # limita quanti bone consecutivi entrano nella catena. Valore 1 = singolo
     # controller (chain_count=1), fino a 8 per catene lunghe.
@@ -198,12 +227,7 @@ class CTRLDEF_PG_settings(PropertyGroup):
     ik_target_space: EnumProperty(
         name=tr("panel.ik_target_space"),
         description=tr("tip.prop.ik_target_space"),
-        items=[
-            ("WORLD", tr("space.world"), ""),
-            ("LOCAL", tr("space.local"), ""),
-            ("OBJECT", tr("space.object"), ""),
-        ],
-        default="WORLD")
+        items=_items_ik_target_space)
     # Switch IK/FK globale (0 = FK, 1 = IK): il driver su influence di ogni
     # vincolo CTRL_DEF_IK la legge da qui (SINGLE_PROP su SCENE, niente
     # update_tag nelle callback: creerebbe dependency cycle). Non entra in
@@ -217,16 +241,7 @@ class CTRLDEF_PG_settings(PropertyGroup):
     bone_layer_filter: EnumProperty(
         name=tr("panel.bone_layer"),
         description=tr("tip.prop.bone_layer"),
-        items=[
-            ("ALL", tr("layer.all"), ""),
-            ("DEF", tr("layer.def"), ""),
-            ("MCH", tr("layer.mch"), ""),
-            ("ORG", tr("layer.org"), ""),
-            ("CTRL", tr("layer.ctrl"), ""),
-            ("IK", tr("layer.ik"), ""),
-            ("OTHER", tr("layer.other"), ""),
-        ],
-        default="ALL")
+        items=_items_bone_layer_filter)
     ik_fk_switch: FloatProperty(
         name=tr("panel.ik_fk_switch"), default=1.0, min=0.0, max=1.0,
         subtype='FACTOR', update=_on_ik_fk_update,

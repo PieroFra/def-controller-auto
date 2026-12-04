@@ -4,19 +4,19 @@
 
 [![Blender](https://img.shields.io/badge/Blender-4.2%20LTS%20%E2%80%94%205.2%2B-blueviolet)](https://www.blender.org)
 [![Category](https://img.shields.io/badge/Category-Rigging-orange)](https://extensions.blender.org/)
-[![Version](https://img.shields.io/badge/version-0.6.0-brightgreen)](https://github.com/PieroFra/def-controller-auto/releases)
+[![Version](https://img.shields.io/badge/version-1.0.0-brightgreen)](https://github.com/PieroFra/def-controller-auto/releases)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue)](LICENSE)
 [![Blender Extensions](https://img.shields.io/badge/Blender_Extensions-ctrl--def-orange?logo=blender)](https://extensions.blender.org/add-ons/ctrl-def/)
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/PieroFra/badge.svg)](https://hub.xerj.org/contributors/PieroFra)
 [![Downloads](https://img.shields.io/github/downloads/PieroFra/def-controller-auto/total?label=downloads)](https://github.com/PieroFra/def-controller-auto/releases)
 
-Genera in un click bone controller tracciati, colorati e dotati di **custom shape condivise** a partire dalla catena di deformazione (`DEF_`): **Auto Rig Layers** (`v0.6.0`). Pipeline di rigging multi-livello (`DEF -> ORG -> MCH -> CTRL` e varianti) con livelli intermedi `ORG`/`MCH` automatici e auto-nascosti, target IK allineati a `+Y` mondo con pole automatico, package modulare `ctrl_def_mods\` e sinergia 1-click con **A.C.T.D.** (Auto Copy Transforms DEF), con zero Dependency Cycle.
+Genera in un click bone controller tracciati, colorati e dotati di **custom shape condivise** a partire dalla catena di deformazione (`DEF_`): **Auto Rig Layers** (`v1.0.0`). Pipeline di rigging multi-livello (`DEF -> ORG -> MCH -> CTRL` e varianti) con livelli intermedi `ORG`/`MCH` automatici e auto-nascosti, target IK allineati a `+Y` mondo con pole automatico, package modulare `ctrl_def_mods\` e sinergia 1-click con **A.C.T.D.** (Auto Copy Transforms DEF), con zero Dependency Cycle.
 
 | | |
 |---|---|
 | **Compatibilità** | **Blender 4.2 LTS - 5.2+** |
 | **Categoria** | **Rigging** |
-| **Versione** | **0.6.0** |
+| **Versione** | **1.0.0** |
 | **Autore** | **Pierfrancesco Diodato** |
 | **Tipo** | Add-on (ZIP installabile o cartella) |
 | **Licenza** | GPL-3.0-or-later |
@@ -24,16 +24,29 @@ Genera in un click bone controller tracciati, colorati e dotati di **custom shap
 
 ---
 
-## 🆕 Novità della v0.6.0
+## 🆕 Novità della v1.0.0
+
+La `1.0` non è "altre feature": è la promessa che i rig, i preset e i `.blend` già in mano agli utenti continuano a funzionare.
 
 | Funzionalità | Cosa fa |
 |---|---|
-| **Switch IK/FK** (`ctrl_def.apply_ik_fk`) | driver opt-in sull'influence di ogni `CTRL_DEF_IK`, pilotato dalla custom property `ik_fk` del target IK (0 = FK, 1 = IK) |
-| **Snap FK → IK** (`ctrl_def.snap_fk_to_ik`) | sposta il target IK, e il pole lungo il piano di piega FK, sulla punta della catena in FK: tornando in IK la posa resta |
-| **Pose Library CTRL** (`ctrl_def.save_pose` / `ctrl_def.load_pose`) | salvataggio/caricamento JSON delle pose dei controller (rot/loc/scale, frame-agnostico) con blend opzionale `factor` 0..1 |
-| **Bone Browser** | ricerca case insensitive e filtro per layer (DEF/MCH/ORG/CTRL/IK/Other) in una sezione collassabile, sola lettura |
+| **Check Rig IK** (`ctrl_def.rig_check`) | ispezione di sola lettura delle catene IK generate: constraint lasciati sul root della catena (rig legacy ≤ 0.5.2), driver e switch IK/FK mancanti, pole orfani; lo stesso report alimenta `ctrl_def.diagnose` |
+| **Migrazione a un click** (`ctrl_def.rig_migrate`) | sposta i vincoli `CTRL_DEF_IK` dal root alla punta, ricrea driver e switch IK/FK mancanti; idempotente, riporta cosa ha toccato |
+| **Compatibilità dei preset** | le chiavi assenti da un preset JSON vecchio tornano al default dichiarato (con avviso che le elenca), le chiavi sconosciute vengono ignorate e nominate, i valori invalidi saltati: un preset 0.5.x produce sempre uno stato interamente definito (fixture `preset_0.5.2.json` testata) |
+| **Bake multi-catena + edge case IK/FK** | `ctrl_def.bake_ik_to_fk` cuoce tutte le catene selezionate in un colpo (chiude il fuori perimetro 0.6), snap e bake rispettano la selezione in Pose Mode sui rig multi-catena, undo coperto dai test |
+| **IT/EN dinamico su ogni tendina** | `ik_pole_source`, `ik_target_space` e `bone_layer_filter` ora seguono la lingua di Blender a runtime come tutte le altre `EnumProperty` |
+| **Gate GUI nella checklist di release** | ogni release passa ora un gate GUI scriptato (finestra Blender reale, profilo isolato) oltre alla suite headless |
 
-Corretto nella `v0.6.0`: le catene IK ora si piegano davvero (il constraint stava sul root della catena, dove Blender vede una catena di un solo bone, quindi il target non poteva piegarla), il driver IK/FK viene creato su ogni catena e non solo sulla prima, e la pose library archivia la posa visiva invece della basis FK stantia.
+## Promesse della 1.0
+
+- Nessun rename o rimozione di proprietà, `bl_idname`, Bone Collection o chiavi di registro: i preset `0.5.x`/`0.6.x` e i `.blend` salvati restano validi.
+- Ogni rig generato dalla `0.2.0` in poi è migrabile a un click, con un report di cosa è stato spostato (`ctrl_def.rig_migrate`).
+- Ogni release passa un gate GUI a vista, oltre ai test headless.
+- I conteggi di test in `README.md` e `CHANGELOG.md` sono quelli del log, non stime: **69 test** (61 funzionali + 8 snapshot/diff), **29 operatori** nel namespace `ctrl_def.*`.
+
+### Storico: ciclo v0.6.0
+
+Driver dello switch IK/FK su ogni catena (`ctrl_def.apply_ik_fk`), Snap FK → IK (`ctrl_def.snap_fk_to_ik`), Pose Library CTRL (`ctrl_def.save_pose` / `ctrl_def.load_pose`) e Bone Browser con ricerca e filtro layer; `add_ik` ora mette il constraint sulla punta della catena, quindi le catene IK si piegano davvero. Dettagli nel [Changelog](#-changelog).
 
 ### Storico: pipeline v0.3.0 (rispetto alla v0.2.0)
 
@@ -155,16 +168,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_tests.ps1
 blender --background --factory-startup --python scripts/run_ctrl_def_tests.py
 ```
 
-I runner stampano il verdetto della suite: `VERDETTO: OK passati=<n> falliti=0 totale=<n>` (exit code 0) oppure `VERDETTO: FAIL ...` (exit code 1). Ultimo esito locale su Blender 5.2.0 LTS: `passati=35 falliti=0 totale=35` (vedi `tests/test_out.txt`, gate auto-suite-35-g2).
+I runner stampano il verdetto della suite: `VERDETTO: OK passati=<n> falliti=0 totale=<n>` (exit code 0) oppure `VERDETTO: FAIL ...` (exit code 1). Ultimo esito locale su Blender 5.2.0 LTS: `passati=69 falliti=0 totale=69` (61 funzionali + 8 snapshot/diff; vedi `tests/test_out.txt`).
 
 ---
 
 ## 📦 Creazione dello ZIP Installabile
 
-Il pacchetto installabile per `v0.6.0` è il **package modulare**: il monolite generato più la cartella dei moduli `ctrl_def_mods\`, senza cartella contenitrice:
+Il pacchetto installabile per `v1.0.0` è il **package modulare**: l'entry point generato più la cartella dei moduli `ctrl_def_mods\`, senza cartella contenitrice:
 
 ```
-ctrl_def-0.6.0.zip
+ctrl_def-1.0.0.zip
 ├── __init__.py              (monolite generato)
 ├── blender_manifest.toml
 ├── README.md
@@ -183,7 +196,7 @@ ctrl_def-0.6.0.zip
 
 Lo ZIP di release contiene tra i readme solo la versione inglese `README.md` (quella italiana vive nel repository); ogni archivio è accompagnato dal relativo file `.sha256` in `dist\`.
 
-**In alternativa:** scarica direttamente [`ctrl_def-0.6.0.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v0.6.0/ctrl_def-0.6.0.zip) (con file `.sha256` di verifica) dalla [release v0.6.0](https://github.com/PieroFra/def-controller-auto/releases/tag/v0.6.0). L'installazione da **Blender Extensions** resta la via consigliata.
+**In alternativa:** scarica direttamente [`ctrl_def-1.0.0.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v1.0.0/ctrl_def-1.0.0.zip) (con file `.sha256` di verifica) dalla [release v1.0.0](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.0.0). L'installazione da **Blender Extensions** resta la via consigliata.
 
 **Pagina ufficiale su Blender Extensions:** <https://extensions.blender.org/add-ons/ctrl-def/>. L'estensione è approvata e installabile direttamente da Blender 4.2+: *Modifica > Preferenze > Ottieni estensioni*, cerca **"DEF Controller Auto"** e clicca *Installa*.
 
@@ -193,7 +206,7 @@ Lo ZIP di release contiene tra i readme solo la versione inglese `README.md` (qu
 
 ## 🧰 Riferimento Operatori
 
-Tutti gli id operazione vivono nel namespace `ctrl_def.*` e sono raggiungibili anche tramite la ricerca *F3*. Etichette UI e descrizioni riportate corrispondono esattamente a quanto esposto dall'addon (localizzazione dinamica IT/EN):
+Tutti i 29 id operazione vivono nel namespace `ctrl_def.*` e sono raggiungibili anche tramite la ricerca *F3*. Etichette UI e descrizioni riportate corrispondono esattamente a quanto esposto dall'addon (localizzazione dinamica IT/EN):
 
 | Operatore `bl_idname` | Etichetta UI (IT) | Descrizione (tooltip) |
 |---|---|---|
@@ -201,7 +214,21 @@ Tutti gli id operazione vivono nel namespace `ctrl_def.*` e sono raggiungibili a
 | `ctrl_def.create_widget` | Crea Widget | Assegna il widget selezionato in Bone Widget ai controller generati |
 | `ctrl_def.bind_actd` | Vincola DEF ai CTRL (ACTD) | Vincola i bone DEF ai controller generati tramite A.C.T.D. (se attivo) o constraint COPY_TRANSFORMS nativi |
 | `ctrl_def.add_ik` | Aggiungi Target IK | Crea un bone target IK e un constraint IK sulla catena di 2-3 controller selezionata in Pose Mode |
+| `ctrl_def.snap_ik_to_fk` | Snap IK su FK | Legge la matrice del target IK e scrive la posa risultante sui controller FK registrati della catena |
+| `ctrl_def.snap_fk_to_ik` | Snap FK su IK | Sposta i target IK delle catene selezionate sulla posa FK corrente: tornando in IK la posa resta |
+| `ctrl_def.apply_ik_fk` | Applica Switch IK/FK | Aggiunge il driver dello switch IK/FK a tutti i vincoli IK esistenti |
+| `ctrl_def.bake_ik_to_fk` | Bake IK su FK | Cuoce la posa IK sui controller FK nell'intervallo frame e rimuove il constraint IK al termine |
+| `ctrl_def.set_ik_target_space` | Imposta Spazio Target IK | Cambia lo space del target IK (World / Local / Oggetto) con compensazione a matrice per mantenere la posa |
+| `ctrl_def.rig_check` | Check Rig IK | Ispeziona le catene IK generate: constraint sul root (rig legacy), driver e switch IK/FK mancanti, pole orfani. Sola lettura |
+| `ctrl_def.rig_migrate` | Migra Rig IK | Sposta i vincoli CTRL_DEF_IK dal root alla punta e ricrea driver e switch IK/FK mancanti; idempotente |
+| `ctrl_def.rig_score` | Punteggio Rig | Valuta il rig con 30 controlli in 5 categorie e un voto sintetico in trentesimi |
+| `ctrl_def.manifest` | Manifest Struttura | Scrive uno snapshot JSON strutturale del rig (registry, gerarchia, constraint, IK, deform) |
+| `ctrl_def.manifest_diff` | Diff Manifest | Confronta lo snapshot manifest con il rig corrente e avvisa in caso di drift |
 | `ctrl_def.diagnose` | Diagnostica Rig | Controlla i bone DEF selezionati prima della generazione (zero-length, mirror mancanti, collisioni, cicli) |
+| `ctrl_def.handoff_animator` | Passaggio ad Animatore | Consegna il rig all'animatore in un click (CTRLS visibili, DEF nascosti, MCH/ORG bloccati) |
+| `ctrl_def.restore_rigger` | Ripristina Rigger | Ripristina in modo reversibile lo stato del rigger salvato dal passaggio all'animatore |
+| `ctrl_def.save_pose` | Salva Posa CTRL | Salva le pose dei controller CTRL in un file JSON (rot/loc/scale, frame-agnostico) |
+| `ctrl_def.load_pose` | Carica Posa CTRL | Carica le pose dei controller da un file JSON con blend opzionale |
 | `ctrl_def.apply_preset` | Applica Preset | Applica il preset selezionato alle impostazioni del pannello |
 | `ctrl_def.export_json` | Esporta JSON | Esporta la mappa CTRL->DEF dell'armatura attiva in formato JSON |
 | `ctrl_def.export_csv` | Esporta CSV | Esporta la mappa CTRL->DEF dell'armatura attiva in formato CSV |
@@ -215,16 +242,26 @@ Tutti gli id operazione vivono nel namespace `ctrl_def.*` e sono raggiungibili a
 
 ---
 
-## ⚠️ Limitazioni Note e Roadmap (post `v0.6.0`)
+## ⚠️ Limitazioni Note e Roadmap (post `v1.0.0`)
 
-- I workflow supportano le catene **FK** e l'IK su catene di 2-3 controller (`ctrl_def.add_ik`); switch (`ctrl_def.apply_ik_fk`), snap in entrambe le direzioni e bake IK→FK (`ctrl_def.bake_ik_to_fk`) sono implementati. Quello che manca ancora: il bake di **tutte** le catene in un colpo, e la **migrazione** a un click dei rig generati prima della `v0.6.0` (il loro constraint `CTRL_DEF_IK` sta sul root della catena e solo un nuovo `add_ik` lo sposta sulla punta). Entrambe stanno nel ciclo `v1.0.0`.
-- I widget si appoggiano all'estensione opzionale **Bone Widget** (il pannello offre il link diretto di installazione): una libreria di widget integrata è una decisione di perimetro della `v1.0.0`, non una promessa.
-- La verifica automatizzata copre generazione, naming, gerarchia FK, preset, bind A.C.T.D., target IK, diagnostica pre-flight, export JSON/CSV, pose library e registro; la UI completa è misurata da una sonda deterministica (`flagged=0`), non da un passaggio umano su ogni release.
-- Il piano `v1.0.0` (promessa di stabilità, compatibilità dei preset, gate GUI dentro la checklist di release) è scritto in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+- I workflow supportano le catene **FK** e l'IK su catene di controller fino a 8 bone (`ctrl_def.add_ik`); switch (`ctrl_def.apply_ik_fk`), snap in entrambe le direzioni e bake multi-catena IK→FK (`ctrl_def.bake_ik_to_fk`) sono implementati. I rig generati prima della `0.6.0` (constraint sul root della catena) sono rilevati da `ctrl_def.rig_check` e corretti a un click da `ctrl_def.rig_migrate`.
+- I widget si appoggiano all'estensione opzionale **Bone Widget** (il pannello offre il link diretto di installazione): una libreria di widget integrata resta esplicitamente fuori perimetro nella `v1.0.0`.
+- Lo space switching è confinato al vincolo `CTRL_DEF_IK` generato; lo space switching generico su vincoli arbitrari dell'utente non è coperto.
+- La verifica automatizzata copre generazione, naming, gerarchia FK, preset, bind A.C.T.D., target IK, diagnostica pre-flight, export JSON/CSV, pose library e registro; la UI completa è misurata da una sonda deterministica (`flagged=0`) **e** ogni release passa un gate GUI scriptato in una finestra Blender reale (profilo isolato, verdetto `GUI_GATE_OK`).
+- I piani futuri sono scritti in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ---
 
 ## 📋 Changelog
+
+### `v1.0.0`: Stabilità, migrazione e promesse mantenute
+- **Check Rig IK** (`ctrl_def.rig_check`): ispezione di sola lettura delle catene IK generate (constraint legacy sul root, driver/switch mancanti, pole orfani), esposta anche dentro `ctrl_def.diagnose`.
+- **Migrazione a un click** (`ctrl_def.rig_migrate`): sposta i vincoli `CTRL_DEF_IK` sulla punta della catena, ricrea driver e switch IK/FK mancanti; idempotente, con report di ciò che ha toccato.
+- **Compatibilità dei preset**: chiavi assenti tornano ai default dichiarati (con avviso), chiavi sconosciute ignorate e nominate, valori invalidi saltati; fixture `preset_0.5.2.json` testata round-trip.
+- **Bake multi-catena**: `ctrl_def.bake_ik_to_fk` cuoce tutte le catene selezionate in un colpo; snap e bake rispettano la selezione in Pose Mode.
+- **IT/EN dinamico** su `ik_pole_source`, `ik_target_space` e `bone_layer_filter` (prima congelate all'import).
+- **Gate GUI nella checklist di release**: ogni release passa un gate scriptato in una finestra Blender reale.
+- 69 test verdi (61 funzionali + 8 snapshot/diff).
 
 ### `v0.4.0`: Catena IK, Space Switching, Snap e Bake IK-FK
 - **Catena IK**: `ik_chain_length` (1-8) sulla catena di controller selezionata.
