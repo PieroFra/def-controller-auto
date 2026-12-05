@@ -38,7 +38,8 @@ def _section(layout, chiave, chiusa=False):
 def _draw_stats_box(layout, arm, stg):
     """Conteggi DEF/CTRL compattati su una riga sola."""
     data = _read_registry(arm)
-    def_count = sum(1 for b in arm.data.bones if _is_def_bone(b, stg.prefix_def))
+    def_count = sum(1 for b in arm.data.bones
+                    if (_is_def_bone(b, stg.prefix_def) if stg.prefix_def else b.use_deform))
     ctrl_count = len(data)
     box = layout.box()
     row = box.row(align=True)
@@ -111,8 +112,9 @@ def _draw_ik_box(layout, stg=None):
     if stg is not None:
         row = layout.row(align=True)
         row.prop(stg, "ik_target_space", text=tr("panel.ik_target_space"))
-        row.operator("ctrl_def.set_ik_target_space",
-                     text=tr("op.set_ik_target_space"))
+        op_space = row.operator("ctrl_def.set_ik_target_space",
+                                text=tr("op.set_ik_target_space"))
+        op_space.space = stg.ik_target_space
         row = layout.row(align=True)
         row.prop(stg, "ik_fk_switch", text=tr("panel.ik_fk_switch"), slider=True)
         row.operator("ctrl_def.apply_ik_fk", text=tr("op.apply_ik_fk"))

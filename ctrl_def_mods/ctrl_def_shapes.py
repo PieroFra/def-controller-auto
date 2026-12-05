@@ -6,6 +6,8 @@ import bpy
 # Utilità naming, L/R, shape
 # ===========================================================================
 def _is_def_bone(bone, prefix="DEF_"):
+    if not prefix:
+        return False
     return bone.name.startswith(prefix)
 
 

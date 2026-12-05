@@ -416,9 +416,17 @@ def _diagnose_def_selection(arm, stg):
     zero_length = []
     missing_mirror = []
     name_collisions = []
+    prefix_def = getattr(stg, "prefix_def", "DEF_") or ""
+    prefix_ctrl = getattr(stg, "prefix_ctrl", "") or ""
     for b in bones:
-        if not _is_def_bone(b, stg.prefix_def):
-            continue
+        if prefix_def:
+            if not _is_def_bone(b, prefix_def):
+                continue
+        else:
+            if b.name in registro or b.name.startswith(("MCH_", "ORG_", "IK_")):
+                continue
+            if prefix_ctrl and b.name.startswith(prefix_ctrl):
+                continue
         if b.length <= 1e-6:
             zero_length.append(b.name)
         if stg.mirror:
@@ -426,11 +434,11 @@ def _diagnose_def_selection(arm, stg):
             if mname != b.name and mname not in nomi and mname not in missing_mirror:
                 missing_mirror.append(mname)
         # Stesso calcolo del nome controller usato dalla generazione
-        base_name = b.name[len(stg.prefix_def):] if b.name.startswith(stg.prefix_def) else b.name
-        ctrl_name = (stg.prefix_ctrl or "") + base_name
+        base_name = b.name[len(prefix_def):] if (prefix_def and b.name.startswith(prefix_def)) else b.name
+        ctrl_name = prefix_ctrl + base_name
         if ctrl_name == b.name:
             ctrl_name = "CTRL_" + base_name
-        if (ctrl_name in nomi and not _is_def_bone(bones[ctrl_name], stg.prefix_def)
+        if (ctrl_name in nomi and not _is_def_bone(bones[ctrl_name], prefix_def)
                 and ctrl_name not in registro and ctrl_name not in name_collisions):
             name_collisions.append(ctrl_name)
     return {
@@ -903,7 +911,8 @@ def _rig_check_1_1(arm, context):
     try:
         prefix_def, prefix_ctrl, stg = _rig_prefixes(arm, context)
         bones = _rig_bones(arm)
-        def_bones = [b for b in bones if _is_def_bone(b, prefix_def)]
+        def_bones = [b for b in bones
+                     if _is_def_bone(b, prefix_def) or (not prefix_def and b.use_deform)]
         has_org = any(b.name.startswith("ORG_") for b in bones)
         has_mch = any(b.name.startswith("MCH_") or b.name.startswith("INT_ORG_")
                       for b in bones)
@@ -1346,7 +1355,8 @@ def _rig_check_3_3(arm, context):
         bones = _rig_bones(arm)
         bone_names = {b.name for b in bones}
         prefix_def, prefix_ctrl, stg = _rig_prefixes(arm, context)
-        def_bones = [b for b in bones if _is_def_bone(b, prefix_def)]
+        def_bones = [b for b in bones
+                     if _is_def_bone(b, prefix_def) or (not prefix_def and b.use_deform)]
         meshes = _rig_meshes(arm)
         if not meshes:
             return (NT, "nessuna mesh")
@@ -2266,9 +2276,16 @@ class CTRLDEF_OT_load_pose(Operator, ImportHelper):
             pb = arm.pose.bones.get(nome)
             if pb is None or not isinstance(voce, dict):
                 continue
-            if getattr(pb, "rotation_mode", "XYZ") == "QUATERNION":
+            rot_mode = getattr(pb, "rotation_mode", "XYZ")
+            if rot_mode == "QUATERNION":
                 try:
                     eul_cur = pb.rotation_quaternion.to_euler("XYZ")
+                except Exception:
+                    eul_cur = pb.rotation_euler.copy()
+            elif rot_mode == "AXIS_ANGLE":
+                try:
+                    aa = pb.rotation_axis_angle
+                    eul_cur = Matrix.Rotation(aa[0], 3, Vector(aa[1:])).to_euler("XYZ")
                 except Exception:
                     eul_cur = pb.rotation_euler.copy()
             else:
@@ -2277,7 +2294,7 @@ class CTRLDEF_OT_load_pose(Operator, ImportHelper):
             loc = voce.get("loc")
             scl = voce.get("scl")
             if isinstance(rot, list) and len(rot) == 3:
-                if getattr(pb, "rotation_mode", "XYZ") == "QUATERNION":
+                if rot_mode in ("QUATERNION", "AXIS_ANGLE"):
                     # Fallback esplicito 4.2/5.2: si riporta il bone in XYZ
                     pb.rotation_mode = "XYZ"
                 pb.rotation_euler = tuple(
@@ -3299,7 +3316,15 @@ class CTRLDEF_OT_snap_fk_to_ik(Operator):
             except Exception:
                 cur = tb.matrix.copy()
             spostata = Matrix.Translation(punto_pose - cur.translation) @ cur
-            tb.matrix_basis = bone.matrix_local.inverted() @ spostata
+            if bone.parent is not None:
+                rest_rel = bone.parent.matrix_local.inverted() @ bone.matrix_local
+                try:
+                    pm = arm_eval.pose.bones[bone.parent.name].matrix.copy()
+                except Exception:
+                    pm = arm.pose.bones[bone.parent.name].matrix.copy()
+                tb.matrix_basis = rest_rel.inverted() @ pm.inverted() @ spostata
+            else:
+                tb.matrix_basis = bone.matrix_local.inverted() @ spostata
             return True
 
         total = 0
@@ -3391,6 +3416,23 @@ def _remap_pose_depth(pbone):
     return depth
 
 
+def _remap_resolve_context(context, source_name, target_name):
+    """Risolve sorgente/destinazione dai selezionati quando i nomi non sono dati."""
+    dst_obj = _remap_armature_by_name(target_name)
+    src_obj = _remap_armature_by_name(source_name)
+    if dst_obj is None and context is not None:
+        dst_obj = _resolve_armature(context)
+    if src_obj is None and context is not None:
+        selezionati = [o for o in (getattr(context, "selected_objects", ()) or ())
+                       if getattr(o, "type", None) == "ARMATURE" and o != dst_obj]
+        if len(selezionati) == 1:
+            src_obj = selezionati[0]
+        elif selezionati:
+            con_reg = [o for o in selezionati if _read_registry(o)]
+            src_obj = con_reg[0] if con_reg else selezionati[0]
+    return src_obj, dst_obj
+
+
 class CTRLDEF_OT_remap(Operator):
     bl_idname = "ctrl_def.remap"
     bl_label = tr("op.remap")
@@ -3403,9 +3445,20 @@ class CTRLDEF_OT_remap(Operator):
     def description(cls, context, properties):
         return tr("tip.op.remap")
 
+    def invoke(self, context, event):
+        src_obj, dst_obj = _remap_resolve_context(
+            context, self.source_armature, self.target_armature)
+        if dst_obj is not None and not self.target_armature:
+            self.target_armature = dst_obj.name
+        if src_obj is not None and not self.source_armature:
+            self.source_armature = src_obj.name
+        if src_obj is not None and dst_obj is not None and src_obj != dst_obj:
+            return self.execute(context)
+        return context.window_manager.invoke_props_dialog(self)
+
     def execute(self, context):
-        src_obj = _remap_armature_by_name(self.source_armature)
-        dst_obj = _remap_armature_by_name(self.target_armature)
+        src_obj, dst_obj = _remap_resolve_context(
+            context, self.source_armature, self.target_armature)
         if src_obj is None or dst_obj is None:
             self.report({'ERROR'}, tr("msg.no_armature"))
             return {'CANCELLED'}
@@ -3860,6 +3913,13 @@ class CTRLDEF_OT_manifest(Operator):
     bl_options = {'REGISTER'}
 
     filepath: StringProperty(default="", subtype='FILE_PATH')
+    filter_glob: StringProperty(default="*.json", options={'HIDDEN'})
+
+    def invoke(self, context, event):
+        if not self.filepath:
+            self.filepath = "//ctrl_def_manifest.json"
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
 
     def execute(self, context):
         arm = context.active_object
@@ -3888,6 +3948,18 @@ class CTRLDEF_OT_manifest_diff(Operator):
 
     filepath: StringProperty(default="", subtype='FILE_PATH')
     baseline: StringProperty(default="", subtype='FILE_PATH')
+    filter_glob: StringProperty(default="*.json", options={'HIDDEN'})
+
+    def invoke(self, context, event):
+        if not self.filepath:
+            self.filepath = "//ctrl_def_manifest_new.json"
+        if not self.baseline:
+            self.baseline = "//ctrl_def_manifest.json"
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
+
+    def draw(self, context):
+        self.layout.prop(self, "baseline")
 
     def execute(self, context):
         arm = context.active_object

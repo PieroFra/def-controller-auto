@@ -41,6 +41,17 @@ def _pipeline_steps(stg):
     return [(stg.prefix_def, ctrl_prefix, role, bcoll_name)]
 
 
+def _is_source_bone_for_gen(bone, prefix_def, prefix_ctrl):
+    """True se il bone e' un candidato valido per la generazione controller."""
+    if prefix_def:
+        return _is_def_bone(bone, prefix_def)
+    if bone.name.startswith(("MCH_", "ORG_", "IK_")):
+        return False
+    if prefix_ctrl and bone.name.startswith(prefix_ctrl):
+        return False
+    return True
+
+
 def _collect_def_bones(ebones, stg):
     """Raccoglie i bone DEF selezionati in Edit Mode.
 
@@ -49,7 +60,9 @@ def _collect_def_bones(ebones, stg):
     viene inventato e nessun nome viene ripetuto.
     Restituisce la lista degli EditBone da elaborare.
     """
-    sel = [b for b in ebones if b.select and _is_def_bone(b, stg.prefix_def)]
+    prefix_def = getattr(stg, "prefix_def", "DEF_") or ""
+    prefix_ctrl = getattr(stg, "prefix_ctrl", "") or ""
+    sel = [b for b in ebones if b.select and _is_source_bone_for_gen(b, prefix_def, prefix_ctrl)]
     da_fare = []
     visti = set()
     for b in sel:
@@ -59,7 +72,7 @@ def _collect_def_bones(ebones, stg):
             mname = _mirror_name(b.name)
             if mname != b.name and mname not in visti:
                 mb = ebones.get(mname)
-                if mb is not None and _is_def_bone(mb, stg.prefix_def):
+                if mb is not None and _is_source_bone_for_gen(mb, prefix_def, prefix_ctrl):
                     da_fare.append(mb)
                     visti.add(mname)
     return da_fare

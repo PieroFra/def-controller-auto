@@ -1,12 +1,16 @@
 import sys, os
 # L'addon non modifica sys.path (policy Blender Extensions): la radice del repo
 # e la cartella dei test le aggiunge il runner, prima di ogni import.
-sys.path.append(r"C:\Users\checc\Desktop\BLENDER ADDONS\CTRL_DEF")
-sys.path.append(os.path.dirname(r"C:\Users\checc\Desktop\BLENDER ADDONS\CTRL_DEF\tests\test_ctrl_def.py"))
+_tests_dir = os.path.dirname(os.path.abspath(__file__))
+_root = os.path.dirname(_tests_dir)
+_test_file = os.path.join(_tests_dir, "test_ctrl_def.py")
+_test_snapshot = os.path.join(_tests_dir, "test_ctrl_def_snapshot.py")
+sys.path.append(_root)
+sys.path.append(_tests_dir)
 import importlib.util
 
 # Carica e registra l'addon (entry point multi-modulo) prima di eseguire i test
-addon_path = os.path.join(r"C:\Users\checc\Desktop\BLENDER ADDONS\CTRL_DEF", "__init__.py")
+addon_path = os.path.join(_root, "__init__.py")
 # Caricamento come package: senza submodule_search_locations __init__.py prende
 # il ramo degli import relativi e fallisce con ModuleNotFoundError 'ctrl_def_addon'.
 addon_spec = importlib.util.spec_from_file_location(
@@ -23,7 +27,7 @@ mod.register()
 passati = 0
 falliti = 0
 try:
-    spec = importlib.util.spec_from_file_location("test_ctrl_def", r"C:\Users\checc\Desktop\BLENDER ADDONS\CTRL_DEF\tests\test_ctrl_def.py")
+    spec = importlib.util.spec_from_file_location("test_ctrl_def", _test_file)
     tests = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tests)
     suites = [s.strip().lower() for s in os.environ.get("CTRLDEF_SUITES", "").split(",") if s.strip()]
@@ -40,8 +44,8 @@ try:
                 print("FAIL", name, repr(e))
                 falliti += 1
     # Secondo file: test snapshot/diff/rollback/atomic (feature v0.5)
-    if os.path.exists(r"C:\Users\checc\Desktop\BLENDER ADDONS\CTRL_DEF\tests\test_ctrl_def_snapshot.py"):
-        spec2 = importlib.util.spec_from_file_location("test_ctrl_def_snapshot", r"C:\Users\checc\Desktop\BLENDER ADDONS\CTRL_DEF\tests\test_ctrl_def_snapshot.py")
+    if os.path.exists(_test_snapshot):
+        spec2 = importlib.util.spec_from_file_location("test_ctrl_def_snapshot", _test_snapshot)
         tests2 = importlib.util.module_from_spec(spec2)
         spec2.loader.exec_module(tests2)
         for name in sorted(dir(tests2)):

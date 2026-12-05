@@ -140,17 +140,23 @@ def _on_preset_update(self, context):
 def _on_ik_fk_update(self, context):
     """Propaga lo switch IK/FK sui target IK come custom property "ik_fk"
     del pose bone (dominio pose: il driver la legge senza dependency cycle).
-    NIENTE update_tag qui dentro: in una callback creerebbe un ciclo.
+    Aggiorna il tag dell'armatura quando almeno un target e' stato aggiornato
+    cosi' i driver sull'influence si rivalutano subito anche da slider UI.
     """
     if context is None or context.scene is None:
         return
+    val = float(self.ik_fk_switch)
     for obj in context.scene.objects:
         if obj.type != 'ARMATURE':
             continue
         try:
+            toccato = False
             for pb in obj.pose.bones:
-                if pb.name.startswith("IK_"):
-                    pb["ik_fk"] = float(self.ik_fk_switch)
+                if pb.name.startswith("IK_") and not pb.name.endswith("_pole"):
+                    pb["ik_fk"] = val
+                    toccato = True
+            if toccato:
+                obj.update_tag()
         except Exception:
             pass
 

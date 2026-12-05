@@ -5738,6 +5738,321 @@ def test_i18n_items_dinamiche_ik_e_browser():
             f"{callback} non usata come items dinamico su ctrl_def_properties.py"
 
 
+def test_bug_hunt_ui_and_driver_fixes():
+    """Regressioni caccia bug v1.0.0: driver IK/FK senza update_tag manuale,
+    space switching UI + multi-spazio, invoke su manifest/manifest_diff/remap,
+    prefix_def vuoto e _is_def_bone."""
+    _reset()
+    mod = _addon_module()
+    ops_mod = sys.modules[mod.__name__ + ".ctrl_def_mods.ctrl_def_operators"]
+    ui_mod = sys.modules[mod.__name__ + ".ctrl_def_mods.ctrl_def_ui"]
+
+    # 1) _on_ik_fk_update aggiorna il driver influence subito senza arm.update_tag() manuale
+    arm_obj, arm_data = _new_armature("RigBugIkFk")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _build_chain(arm_data)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(arm_obj, ("DEF_arm.L", "DEF_forearm.L", "DEF_hand.L"))
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.ik_chain_length = 3
+    mod._ensure_armature_mode(bpy.context, arm_obj, 'POSE')
+    _seleziona_posa(arm_obj, ("arm.L", "forearm.L", "hand.L"), True)
+    assert bpy.ops.ctrl_def.add_ik() == {'FINISHED'}
+    assert bpy.ops.ctrl_def.apply_ik_fk() == {'FINISHED'}
+    stg.ik_fk_switch = 0.0
+    bpy.context.view_layer.update()
+    dg = bpy.context.evaluated_depsgraph_get()
+    dg.update()
+    inf0 = arm_obj.evaluated_get(dg).pose.bones["hand.L"].constraints["CTRL_DEF_IK"].influence
+    assert inf0 < 1e-4, f"ik_fk_switch=0.0 non ha aggiornato influence: {inf0}"
+    assert "ik_fk" not in (arm_obj.pose.bones.get("IK_hand.L_pole") or {}), \
+        "ik_fk non deve finire sui pole"
+    stg.ik_fk_switch = 1.0
+    bpy.context.view_layer.update()
+    dg2 = bpy.context.evaluated_depsgraph_get()
+    dg2.update()
+    inf1 = arm_obj.evaluated_get(dg2).pose.bones["hand.L"].constraints["CTRL_DEF_IK"].influence
+    assert abs(inf1 - 1.0) < 1e-4, f"ik_fk_switch=1.0 non ha aggiornato influence: {inf1}"
+
+    # 2) set_ik_target_space: UI passa stg.ik_target_space e posa resta invariata su WORLD->LOCAL->OBJECT->WORLD
+    arm_obj.pose.bones["IK_hand.L"].location = (0.3, -0.2, -0.1)
+    bpy.context.view_layer.update()
+    dg3 = bpy.context.evaluated_depsgraph_get()
+    dg3.update()
+    mat0 = arm_obj.evaluated_get(dg3).pose.bones["hand.L"].matrix.copy()
+    for sp in ("LOCAL", "OBJECT", "WORLD"):
+        assert bpy.ops.ctrl_def.set_ik_target_space(space=sp) == {'FINISHED'}
+        dg_s = bpy.context.evaluated_depsgraph_get()
+        dg_s.update()
+        mat_s = arm_obj.evaluated_get(dg_s).pose.bones["hand.L"].matrix.copy()
+        err = max(abs(mat0[r][c] - mat_s[r][c]) for r in range(4) for c in range(4))
+        assert err < 1e-3, f"set_ik_target_space({sp}) ha alterato la posa di hand.L: {err}"
+
+    # UI draw deve inoltrare stg.ik_target_space al pulsante dell'operatore
+    spazi_assegnati = []
+
+    class _OpProxy:
+        def __setattr__(self, k, v):
+            if k == "space":
+                spazi_assegnati.append(v)
+
+    class _LayoutProxy:
+        scale_y = 1.0
+        def label(self, **kw): pass
+        def prop(self, *a, **kw): pass
+        def operator(self, idname, text="", icon="NONE"): return _OpProxy()
+        def row(self, align=False): return self
+        def column(self, align=False): return self
+        def box(self): return self
+        def panel(self, k, default_closed=False): return (self, self)
+
+    stg.ik_target_space = "LOCAL"
+    ui_mod.CTRLDEF_PT_panel.draw(type("P", (), {"layout": _LayoutProxy()})(), bpy.context)
+    assert "LOCAL" in spazi_assegnati, f"UI non passa ik_target_space a set_ik_target_space: {spazi_assegnati}"
+
+    # 3) manifest / manifest_diff / remap espongono invoke() per la UI
+    assert "invoke" in ops_mod.CTRLDEF_OT_manifest.__dict__, "CTRLDEF_OT_manifest senza invoke()"
+    assert "invoke" in ops_mod.CTRLDEF_OT_manifest_diff.__dict__, "CTRLDEF_OT_manifest_diff senza invoke()"
+    assert "invoke" in ops_mod.CTRLDEF_OT_remap.__dict__, "CTRLDEF_OT_remap senza invoke()"
+
+    # 4) remap senza nomi espliciti risolve sorgente selezionata -> destinazione attiva
+    src_obj, src_data = _new_armature("RigBugRemapSrc")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _build_chain(src_data)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    stg.prefix_ctrl = ""
+    _seleziona_def(src_obj, ("DEF_arm.L", "DEF_forearm.L", "DEF_hand.L"))
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}
+    mod._ensure_armature_mode(bpy.context, src_obj, 'POSE')
+    src_obj.pose.bones["arm.L"].rotation_mode = 'XYZ'
+    src_obj.pose.bones["arm.L"].rotation_euler = (0.25, 0.0, 0.0)
+    bpy.context.view_layer.update()
+
+    dst_obj, dst_data = _new_armature("RigBugRemapDst")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _build_chain(dst_data)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(dst_obj, ("DEF_arm.L", "DEF_forearm.L", "DEF_hand.L"))
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}
+
+    bpy.ops.object.mode_set(mode='OBJECT')
+    for o in bpy.data.objects:
+        o.select_set(False)
+    src_obj.select_set(True)
+    dst_obj.select_set(True)
+    bpy.context.view_layer.objects.active = dst_obj
+    assert bpy.ops.ctrl_def.remap() == {'FINISHED'}, "remap senza argomenti da contesto fallito"
+    dg_r = bpy.context.evaluated_depsgraph_get()
+    dg_r.update()
+    rot_dst = dst_obj.evaluated_get(dg_r).pose.bones["arm.L"].matrix.to_quaternion()
+    rot_src = src_obj.evaluated_get(dg_r).pose.bones["arm.L"].matrix.to_quaternion()
+    assert rot_dst.rotation_difference(rot_src).angle < 1e-3, "remap auto-resolve non ha copiato la posa"
+
+    # 5) _is_def_bone(bone, "") e rig senza prefisso DEF_
+    assert mod._is_def_bone(type("B", (), {"name": "CTRL_x"})(), "") is False, \
+        "_is_def_bone con prefix vuoto non deve matchare tutto"
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.prefix_def = ""
+    stg.prefix_ctrl = "CTRL_"
+    arm_np, data_np = _new_armature("RigNoPrefix")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _add_bone(data_np, "spine", (0, 0, 0), (0, 0, 0.5))
+    _add_bone(data_np, "chest", (0, 0, 0.5), (0, 0, 1.0), "spine")
+    bpy.ops.object.mode_set(mode='OBJECT')
+    _seleziona_def(arm_np, ("spine", "chest"))
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}
+    assert "CTRL_spine" in data_np.bones and "CTRL_chest" in data_np.bones
+    assert bpy.ops.ctrl_def.bind_actd() == {'FINISHED'}
+    assert bpy.ops.ctrl_def.rig_score() == {'FINISHED'}
+    assert "DEF senza gruppo CTRL_" not in arm_np.get("_ctrl_def_last_rig_score", ""), \
+        "rig_score 3.3 non deve trattare CTRL_ come DEF quando prefix_def=''"
+
+
+def test_realistic_biped_deformed_mesh_all_29_ops():
+    """E2E su scheletro bipede completo (spine, head, .L/.R braccia, dita, gambe)
+    con mesh deformata, multi-layer DEF->ORG->MCH->CTRL, pose/IK multi-catena,
+    legacy rig_check/rig_migrate, naming_doctor, remap, handoff/restore e remove."""
+    _reset()
+    mod = _addon_module()
+    ops_mod = sys.modules[mod.__name__ + ".ctrl_def_mods.ctrl_def_operators"]
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.pipeline_mode = "DEF_ORG_MCH_CTRL"
+    stg.parent = "CHAIN"
+    stg.ik_create_pole = True
+    stg.ik_chain_length = 3
+
+    arm_obj, arm_data = _new_armature("BipedMaster")
+    bpy.ops.object.mode_set(mode='EDIT')
+    specs = [
+        ("DEF_root", (0, 0, 0), (0, 0.2, 0), None),
+        ("DEF_pelvis", (0, 0, 0.90), (0, 0, 1.05), "DEF_root"),
+        ("DEF_spine", (0, 0, 1.05), (0, 0, 1.30), "DEF_pelvis"),
+        ("DEF_chest", (0, 0, 1.30), (0, 0, 1.55), "DEF_spine"),
+        ("DEF_neck", (0, 0, 1.55), (0, 0, 1.65), "DEF_chest"),
+        ("DEF_head", (0, 0, 1.65), (0, 0.02, 1.90), "DEF_neck"),
+    ]
+    for s, sg in (("L", 1.0), ("R", -1.0)):
+        specs += [
+            (f"DEF_clavicle.{s}", (sg * 0.05, 0, 1.50), (sg * 0.18, 0, 1.52), "DEF_chest"),
+            (f"DEF_upperarm.{s}", (sg * 0.18, 0, 1.52), (sg * 0.45, -0.04, 1.45), f"DEF_clavicle.{s}"),
+            (f"DEF_forearm.{s}", (sg * 0.45, -0.04, 1.45), (sg * 0.72, 0.02, 1.40), f"DEF_upperarm.{s}"),
+            (f"DEF_hand.{s}", (sg * 0.72, 0.02, 1.40), (sg * 0.85, 0.02, 1.38), f"DEF_forearm.{s}"),
+            (f"DEF_finger_index.{s}", (sg * 0.85, 0.04, 1.38), (sg * 0.93, 0.04, 1.36), f"DEF_hand.{s}"),
+            (f"DEF_thigh.{s}", (sg * 0.10, 0, 0.90), (sg * 0.10, 0.04, 0.50), "DEF_pelvis"),
+            (f"DEF_shin.{s}", (sg * 0.10, 0.04, 0.50), (sg * 0.10, 0.0, 0.12), f"DEF_thigh.{s}"),
+            (f"DEF_foot.{s}", (sg * 0.10, 0.0, 0.12), (sg * 0.10, -0.18, 0.04), f"DEF_shin.{s}"),
+            (f"DEF_toe.{s}", (sg * 0.10, -0.18, 0.04), (sg * 0.10, -0.26, 0.02), f"DEF_foot.{s}"),
+        ]
+    for n, h, t, p in specs:
+        eb = _add_bone(arm_data, n, h, t, p)
+        eb.use_deform = True
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+    # Mesh deformata collegata all'armatura
+    mesh_data = bpy.data.meshes.new("BipedBodyMesh")
+    mesh_obj = bpy.data.objects.new("BipedBody", mesh_data)
+    bpy.context.scene.collection.objects.link(mesh_obj)
+    verts = [(0.45, -0.04, 1.45), (0.72, 0.02, 1.40), (0.85, 0.02, 1.38),
+             (-0.45, -0.04, 1.45), (-0.72, 0.02, 1.40), (-0.85, 0.02, 1.38),
+             (0.10, 0.0, 0.12), (-0.10, 0.0, 0.12)]
+    mesh_data.from_pydata(verts, [], [(0, 1, 2), (3, 4, 5)])
+    mesh_data.update()
+    m_mod = mesh_obj.modifiers.new("Armature", 'ARMATURE')
+    m_mod.object = arm_obj
+    mesh_obj.vertex_groups.new(name="DEF_hand.L").add([0, 1, 2], 1.0, 'REPLACE')
+    mesh_obj.vertex_groups.new(name="DEF_hand.R").add([3, 4, 5], 1.0, 'REPLACE')
+    mesh_obj.vertex_groups.new(name="DEF_foot.L").add([6], 1.0, 'REPLACE')
+    mesh_obj.vertex_groups.new(name="DEF_foot.R").add([7], 1.0, 'REPLACE')
+
+    bpy.context.view_layer.objects.active = arm_obj
+    arm_obj.select_set(True)
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}
+    assert bpy.ops.ctrl_def.bind_actd() == {'FINISHED'}
+
+    # Verifica deformazione reale della mesh quando il controller ruota
+    mod._ensure_armature_mode(bpy.context, arm_obj, 'POSE')
+    dg0 = bpy.context.evaluated_depsgraph_get()
+    dg0.update()
+    v2_before = mesh_obj.evaluated_get(dg0).data.vertices[2].co.copy()
+    arm_obj.pose.bones["upperarm.L"].rotation_mode = 'XYZ'
+    arm_obj.pose.bones["upperarm.L"].rotation_euler = (0.0, 0.0, 0.5)
+    bpy.context.view_layer.update()
+    dg1 = bpy.context.evaluated_depsgraph_get()
+    dg1.update()
+    v2_after = mesh_obj.evaluated_get(dg1).data.vertices[2].co.copy()
+    assert (v2_after - v2_before).length > 0.05, "Mesh non deformata dal controller upperarm.L"
+    arm_obj.pose.bones["upperarm.L"].rotation_euler = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+
+    # IK multi-catena (braccio L/R, gamba L/R) con pole_source='MESH'
+    stg.ik_pole_source = 'MESH'
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("hand.L", "hand.R", "foot.L", "foot.R"), True)
+    assert bpy.ops.ctrl_def.add_ik() == {'FINISHED'}
+    assert bpy.ops.ctrl_def.apply_ik_fk() == {'FINISHED'}
+    for tip in ("hand.L", "hand.R", "foot.L", "foot.R"):
+        assert arm_data.bones.get("IK_" + tip) is not None
+        assert arm_data.bones.get("IK_" + tip + "_pole") is not None
+
+    # Snap IK->FK e FK->IK su singola catena selezionata (braccio.L)
+    arm_obj.pose.bones["IK_hand.L"].location = (-0.1, -0.15, -0.1)
+    bpy.context.view_layer.update()
+    _seleziona_posa(arm_obj, None, False)
+    _seleziona_posa(arm_obj, ("upperarm.L", "forearm.L", "hand.L"), True)
+    assert bpy.ops.ctrl_def.snap_ik_to_fk() == {'FINISHED'}
+    assert bpy.ops.ctrl_def.snap_fk_to_ik() == {'FINISHED'}
+
+    # Bake selettivo: cuoce solo il braccio.L lasciando intatti hand.R/foot.L/foot.R
+    bpy.context.scene.frame_start = 1
+    bpy.context.scene.frame_end = 2
+    assert bpy.ops.ctrl_def.bake_ik_to_fk() == {'FINISHED'}
+    assert arm_obj.pose.bones["hand.L"].constraints.get("CTRL_DEF_IK") is None
+    assert arm_obj.pose.bones["hand.R"].constraints.get("CTRL_DEF_IK") is not None
+
+    # Export, pose, manifest, collection, picker, handoff/restore, score, diagnose
+    tmpdir = tempfile.mkdtemp(prefix="ctrl_def_biped_")
+    try:
+        p_json = os.path.join(tmpdir, "map.json")
+        p_csv = os.path.join(tmpdir, "map.csv")
+        p_pose = os.path.join(tmpdir, "pose.json")
+        p_man_a = os.path.join(tmpdir, "man_a.json")
+        p_man_b = os.path.join(tmpdir, "man_b.json")
+        p_pre = os.path.join(tmpdir, "preset.json")
+        assert bpy.ops.ctrl_def.export_json(filepath=p_json) == {'FINISHED'}
+        assert bpy.ops.ctrl_def.export_csv(filepath=p_csv) == {'FINISHED'}
+        assert bpy.ops.ctrl_def.save_pose(filepath=p_pose) == {'FINISHED'}
+        assert bpy.ops.ctrl_def.load_pose(filepath=p_pose, factor=0.5) == {'FINISHED'}
+        assert bpy.ops.ctrl_def.save_preset(filepath=p_pre) == {'FINISHED'}
+        assert bpy.ops.ctrl_def.load_preset(filepath=p_pre) == {'FINISHED'}
+        assert bpy.ops.ctrl_def.manifest(filepath=p_man_a) == {'FINISHED'}
+        assert bpy.ops.ctrl_def.auto_collection() == {'FINISHED'}
+        assert bpy.ops.ctrl_def.character_picker() == {'FINISHED'}
+        assert bpy.ops.ctrl_def.handoff_animator() == {'FINISHED'}
+        assert bpy.ops.ctrl_def.restore_rigger() == {'FINISHED'}
+        assert bpy.ops.ctrl_def.rig_score() == {'FINISHED'}
+        assert bpy.ops.ctrl_def.diagnose() == {'FINISHED'}
+        assert bpy.ops.ctrl_def.rig_check() == {'FINISHED'}
+        assert bpy.ops.ctrl_def.naming_doctor(
+            rename_map_json=json.dumps({"finger_index.L": "index_finger.L"})) == {'FINISHED'}
+        assert bpy.ops.ctrl_def.manifest_diff(filepath=p_man_b, baseline=p_man_a) == {'FINISHED'}
+        assert arm_obj.get("_ctrl_def_last_manifest_diff"), "manifest_diff non registrato dopo naming_doctor"
+    finally:
+        import shutil
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+    # Remove finale pulito
+    bpy.ops.object.mode_set(mode='OBJECT')
+    assert bpy.ops.ctrl_def.remove() == {'FINISHED'}
+    assert mod._read_registry(arm_obj) == {}
+    assert "DEF_hand.L" in arm_data.bones
+
+
+def test_real_assets_rig_sintetici_and_audit_rig():
+    """Esercizio in sola lettura sugli asset reali in _esperimenti (se presenti):
+    migrazione legacy 0.5.2 di rig_sintetici.blend e audit di audit_rig.blend."""
+    rig_sin = os.path.join(_REPO_ROOT, "_esperimenti", "test_funzionali", "rig_sintetici.blend")
+    rig_aud = os.path.join(_REPO_ROOT, "_esperimenti", "audit_rig.blend")
+    if not (os.path.isfile(rig_sin) and os.path.isfile(rig_aud)):
+        return
+    try:
+        bpy.ops.wm.open_mainfile(filepath=rig_sin)
+        arm_s = bpy.data.objects.get("RigA")
+        assert arm_s is not None, "RigA assente in rig_sintetici.blend"
+        bpy.context.view_layer.objects.active = arm_s
+        arm_s.select_set(True)
+        assert bpy.ops.ctrl_def.rig_check() == {'FINISHED'}
+        chk_before = json.loads(arm_s["_ctrl_def_last_rig_check"])
+        assert len(chk_before["constraint_on_root"]) == 4, f"Attesi 4 root IK in rig_sintetici: {chk_before}"
+        assert bpy.ops.ctrl_def.rig_migrate() == {'FINISHED'}
+        mig = json.loads(arm_s["_ctrl_def_last_rig_migrate"])
+        assert len(mig["moved"]) == 4 and len(mig["drivers_added"]) == 4, f"Migrazione incompleta: {mig}"
+        assert bpy.ops.ctrl_def.rig_check() == {'FINISHED'}
+        chk_after = json.loads(arm_s["_ctrl_def_last_rig_check"])
+        assert sum(len(v) for v in chk_after.values()) == 0, f"Residui dopo migrate: {chk_after}"
+        bpy.ops.object.mode_set(mode='POSE')
+        assert bpy.ops.ctrl_def.snap_fk_to_ik() == {'FINISHED'}
+        assert bpy.ops.ctrl_def.snap_ik_to_fk() == {'FINISHED'}
+        bpy.context.scene.frame_start = 1
+        bpy.context.scene.frame_end = 2
+        assert bpy.ops.ctrl_def.bake_ik_to_fk() == {'FINISHED'}
+
+        bpy.ops.wm.open_mainfile(filepath=rig_aud)
+        arm_a = bpy.data.objects.get("Armature")
+        assert arm_a is not None, "Armature assente in audit_rig.blend"
+        bpy.context.view_layer.objects.active = arm_a
+        arm_a.select_set(True)
+        assert bpy.ops.ctrl_def.diagnose() == {'FINISHED'}
+        assert bpy.ops.ctrl_def.rig_check() == {'FINISHED'}
+        assert bpy.ops.ctrl_def.rig_score() == {'FINISHED'}
+        assert bpy.ops.ctrl_def.bind_actd() == {'FINISHED'}
+        assert bpy.ops.ctrl_def.auto_collection() == {'FINISHED'}
+        assert bpy.ops.ctrl_def.character_picker() == {'FINISHED'}
+    finally:
+        _reset()
+
+
 if __name__ == "__main__":
     _TEST = (
         test_registration_elements,
@@ -5798,6 +6113,9 @@ if __name__ == "__main__":
         test_v3_4_due_catene_snap_indipendenti,
         test_v3_5_bake_multicatena,
         test_i18n_items_dinamiche_ik_e_browser,
+        test_bug_hunt_ui_and_driver_fixes,
+        test_realistic_biped_deformed_mesh_all_29_ops,
+        test_real_assets_rig_sintetici_and_audit_rig,
     )
     _passati = 0
     _falliti = 0

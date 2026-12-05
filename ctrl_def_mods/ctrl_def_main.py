@@ -42,7 +42,6 @@ _classes = [
     CTRLDEF_OT_handoff_animator,
     CTRLDEF_OT_restore_rigger,
     CTRLDEF_OT_set_ik_target_space,
-    CTRLDEF_OT_apply_ik_fk,
     CTRLDEF_OT_snap_ik_to_fk,
     CTRLDEF_OT_snap_fk_to_ik,
     CTRLDEF_OT_remap,
