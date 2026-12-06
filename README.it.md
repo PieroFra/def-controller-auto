@@ -22,6 +22,39 @@ Genera in un click bone controller tracciati, colorati e dotati di **custom shap
 | **Licenza** | GPL-3.0-or-later |
 | **Pagina ufficiale** | [Blender Extensions: ctrl-def](https://extensions.blender.org/add-ons/ctrl-def/) |
 
+## Installazione Rapida
+
+- **Versione Blender raccomandata:** **Blender 5.2 LTS** (testata in locale e CI) · **Minima:** **Blender 4.2 LTS** (`blender_manifest.toml`).
+
+1. **Blender Extensions (consigliata):** apri **Edit > Preferences > Get Extensions**, cerca **"DEF Controller Auto"** ([extensions.blender.org/add-ons/ctrl-def](https://extensions.blender.org/add-ons/ctrl-def/)) e clicca **Installa**.
+2. **ZIP GitHub Release (alternativa):** scarica [`ctrl_def-1.0.0.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v1.0.0/ctrl_def-1.0.0.zip) dalla [release v1.0.0](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.0.0) e installa da **Get Extensions > Install from Disk...** (o **Add-ons > Install from Disk...**).
+3. Apri **Sidebar 3D (`N`) > DEF Ctrl**, seleziona i bone `DEF_` in **Edit Mode** e clicca **Genera Controller** (`ctrl_def.generate`), poi **Vincola DEF ai CTRL (ACTD)** (`ctrl_def.bind_actd`).
+
+## Demo Breve
+
+https://github.com/user-attachments/assets/d5d18de4-0b35-4eca-9a22-9807d5ef4429
+
+- Tagli d'archivio: [Trailer 16:9 (44 s)](https://github.com/PieroFra/def-controller-auto/releases/download/v0.5.1/CTRL_DEF_v0.5_trailer_v2_16x9.mp4) · [Short 9:16 (37 s, voiceover)](https://github.com/PieroFra/def-controller-auto/releases/download/v0.5.1/CTRL_DEF_v0.5_short_v2_9x16.mp4)
+
+## Esempio Concreto del Risultato
+
+Catena di esempio (`DEF_arm.L -> DEF_forearm.L -> DEF_hand.L`) con preset *Arto Bipede (Cubo)*, verificata su `audit_rig.blend` (`67` bone `DEF_`) in Blender `5.2.0 LTS`:
+
+| Aspetto | Bone deformanti (prima) | Controller default (dopo) |
+|---|---|---|
+| **Nomi e Collection** | `DEF_arm.L -> DEF_forearm.L -> DEF_hand.L` | `arm.L -> forearm.L -> hand.L` in `"CTRLS"` |
+| **`use_deform` e Shape** | `True` / nessuna | `False` / `CTRL_DEF_SHAPE_CUBE` condivisa |
+| **Gerarchia e Cicli** | Catena deformazione | Catena FK + IK (`add_ik`, `apply_ik_fk`, `snap_fk_to_ik`), **`0` dependency cycle** con A.C.T.D. |
+| **Reversibile e Punteggio** | `67` bone `DEF_` | `134` bone -> `rig_score` `23/30` -> `ctrl_def.remove` ripristina esattamente `67` bone |
+
+## Stato di pubblicazione e test
+
+| Canale | Stato |
+|---|---|
+| **Blender Extensions** | `v1.0.0` — **Approvata e Live** su [extensions.blender.org/add-ons/ctrl-def](https://extensions.blender.org/add-ons/ctrl-def/) (Min Blender `4.2.0`) |
+| **GitHub Release** | [`v1.0.0`](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.0.0) (`ctrl_def-1.0.0.zip` + SHA256) |
+| **Validata in locale** | `v1.0.0` (HEAD `3922272`) — `72/72` controlli (`64` funzionali + `8` snapshot/diff) su Blender `5.2.0 LTS` (`VERIFY_OK`, sonda UI `56` etichette IT/EN `flagged=0`, installazione pulita & upgrade `0.6.0 -> 1.0.0` verificati) |
+
 ---
 
 ## 🆕 Novità della v1.0.0
@@ -42,7 +75,7 @@ La `1.0` non è "altre feature": è la promessa che i rig, i preset e i `.blend`
 - Nessun rename o rimozione di proprietà, `bl_idname`, Bone Collection o chiavi di registro: i preset `0.5.x`/`0.6.x` e i `.blend` salvati restano validi.
 - Ogni rig generato dalla `0.2.0` in poi è migrabile a un click, con un report di cosa è stato spostato (`ctrl_def.rig_migrate`).
 - Ogni release passa un gate GUI a vista, oltre ai test headless.
-- I conteggi di test in `README.md` e `CHANGELOG.md` sono quelli del log, non stime: **69 test** (61 funzionali + 8 snapshot/diff), **29 operatori** nel namespace `ctrl_def.*`.
+- I conteggi di test in `README.md` e `CHANGELOG.md` sono quelli del log, non stime: **72 test** (64 funzionali + 8 snapshot/diff), **29 operatori** nel namespace `ctrl_def.*`.
 
 ### Storico: ciclo v0.6.0
 
@@ -101,34 +134,6 @@ Driver dello switch IK/FK su ogni catena (`ctrl_def.apply_ik_fk`), Snap FK → I
 
 ---
 
-## 📸 Video Demo (archivio v0.6.0)
-
-| Video | Formato | Contenuto |
-|---|---|---|
-| `CTRL_DEF_v0.5_trailer_v2_16x9.mp4` | 1920x1080 (16:9), 44 s, senza audio | [Trailer 16:9](https://github.com/PieroFra/def-controller-auto/releases/download/v0.5.1/CTRL_DEF_v0.5_trailer_v2_16x9.mp4) |
-| `CTRL_DEF_v0.5_short_v2_9x16.mp4` | 1080x1920 (9:16), 37 s, con voiceover | [Short 9:16](https://github.com/PieroFra/def-controller-auto/releases/download/v0.5.1/CTRL_DEF_v0.5_short_v2_9x16.mp4) |
-
-Entrambi i file sono allegati alla [release GitHub](https://github.com/PieroFra/def-controller-auto/releases/tag/v0.6.0).
-
----
-
-## 🔄 Esempio Prima / Dopo (Nomi, Gerarchia e Attributi)
-
-Catena di esempio (braccio sinistro) con preset *Arto Bipede (Cubo)*:
-
-| Aspetto | Bone deformanti (prima) | Controller default (dopo) | Controller con prefisso opzionale (dopo) |
-|---|---|---|---|
-| **Nomi** | `DEF_arm.L` → `DEF_forearm.L` → `DEF_hand.L` | `arm.L` → `forearm.L` → `hand.L` | `CTRL_arm.L` → `CTRL_forearm.L` → `CTRL_hand.L` |
-| **`use_deform`** | `True` | `False` | `False` |
-| **Bone Collection** | n/d (rig originale) | `CTRLS` | `CTRLS` |
-| **Custom shape** | n/d | `CTRL_DEF_SHAPE_CUBE` (condivisa) | `CTRL_DEF_SHAPE_CUBE` (condivisa) |
-| **Gerarchia** | Catena deformazione | Catena FK (`forearm.L` figlio di `arm.L`) | Catena FK (`CTRL_forearm.L` figlio di `CTRL_arm.L`) |
-| **Dependency Cycle con A.C.T.D.** | n/d | **Nessuno** | **Nessuno** |
-
-I controller copiano posizione, orientamento e roll dei corrispondenti `DEF_`, ma non deformano la mesh (`use_deform = False`) e vivono nella Bone Collection dedicata `"CTRLS"`.
-
----
-
 ## 🔗 Sinergia con Auto Copy Transforms DEF (A.C.T.D.)
 
 CTRL_DEF è il complemento naturale di **A.C.T.D.** (Auto Copy Transforms DEF):
@@ -168,7 +173,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_tests.ps1
 blender --background --factory-startup --python scripts/run_ctrl_def_tests.py
 ```
 
-I runner stampano il verdetto della suite: `VERDETTO: OK passati=<n> falliti=0 totale=<n>` (exit code 0) oppure `VERDETTO: FAIL ...` (exit code 1). Ultimo esito locale su Blender 5.2.0 LTS: `passati=69 falliti=0 totale=69` (61 funzionali + 8 snapshot/diff; vedi `tests/test_out.txt`).
+I runner stampano il verdetto della suite: `VERDETTO: OK passati=<n> falliti=0 totale=<n>` (exit code 0) oppure `VERDETTO: FAIL ...` (exit code 1). Ultimo esito locale su Blender 5.2.0 LTS: `passati=72 falliti=0 totale=72` (64 funzionali + 8 snapshot/diff; vedi `tools\scripts\gate.ps1`).
 
 ---
 
@@ -261,7 +266,7 @@ Tutti i 29 id operazione vivono nel namespace `ctrl_def.*` e sono raggiungibili 
 - **Bake multi-catena**: `ctrl_def.bake_ik_to_fk` cuoce tutte le catene selezionate in un colpo; snap e bake rispettano la selezione in Pose Mode.
 - **IT/EN dinamico** su `ik_pole_source`, `ik_target_space` e `bone_layer_filter` (prima congelate all'import).
 - **Gate GUI nella checklist di release**: ogni release passa un gate scriptato in una finestra Blender reale.
-- 69 test verdi (61 funzionali + 8 snapshot/diff).
+- 72 test verdi (64 funzionali + 8 snapshot/diff).
 
 ### `v0.4.0`: Catena IK, Space Switching, Snap e Bake IK-FK
 - **Catena IK**: `ik_chain_length` (1-8) sulla catena di controller selezionata.

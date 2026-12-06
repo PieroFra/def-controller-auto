@@ -22,6 +22,39 @@ Generate tracked, colored controller bones with **shared custom shapes** from th
 | **License** | GPL-3.0-or-later |
 | **Official page** | [Blender Extensions: ctrl-def](https://extensions.blender.org/add-ons/ctrl-def/) |
 
+## Quick Install
+
+- **Recommended Blender Version:** **Blender 5.2 LTS** (tested locally & CI) · **Minimum:** **Blender 4.2 LTS** (`blender_manifest.toml`).
+
+1. **Blender Extensions (Recommended):** open **Edit > Preferences > Get Extensions**, search **"DEF Controller Auto"** ([extensions.blender.org/add-ons/ctrl-def](https://extensions.blender.org/add-ons/ctrl-def/)), and click **Install**.
+2. **GitHub Release ZIP (Alternative):** download [`ctrl_def-1.0.0.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v1.0.0/ctrl_def-1.0.0.zip) from the [v1.0.0 Release](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.0.0) and install via **Edit > Preferences > Get Extensions > Install from Disk...** (or **Add-ons > Install from Disk...**).
+3. Open **3D Sidebar (`N`) > DEF Ctrl** tab, select `DEF_` bones in **Edit Mode**, and click **Generate Controllers** (`ctrl_def.generate`), then **Bind DEF to CTRL (ACTD)** (`ctrl_def.bind_actd`).
+
+## Short Demo
+
+https://github.com/user-attachments/assets/d5d18de4-0b35-4eca-9a22-9807d5ef4429
+
+- Archive cuts: [Trailer 16:9 (44 s)](https://github.com/PieroFra/def-controller-auto/releases/download/v0.5.1/CTRL_DEF_v0.5_trailer_v2_16x9.mp4) · [Short 9:16 (37 s, voiceover)](https://github.com/PieroFra/def-controller-auto/releases/download/v0.5.1/CTRL_DEF_v0.5_short_v2_9x16.mp4)
+
+## Concrete Example of the Result
+
+Sample left-arm chain (`DEF_arm.L -> DEF_forearm.L -> DEF_hand.L`) with the *Biped Arm (Cube)* preset, verified on `audit_rig.blend` (`67` `DEF_` bones) in Blender `5.2.0 LTS`:
+
+| Aspect | Deform bones (before) | Default controllers (after) |
+|---|---|---|
+| **Names & Collection** | `DEF_arm.L -> DEF_forearm.L -> DEF_hand.L` | `arm.L -> forearm.L -> hand.L` in `"CTRLS"` |
+| **`use_deform` & Shape** | `True` / none | `False` / shared `CTRL_DEF_SHAPE_CUBE` |
+| **Hierarchy & Cycles** | Deform chain | FK chain + IK (`add_ik`, `apply_ik_fk`, `snap_fk_to_ik`), **`0` dependency cycles** with A.C.T.D. |
+| **Reversible & Scored** | `67` `DEF_` bones | `134` bones -> `rig_score` `23/30` -> `ctrl_def.remove` restores exact `67` bones |
+
+## Release & Publication Status
+
+| Channel | Status |
+|---|---|
+| **Blender Extensions** | `v1.0.0` — **Approved & Live** on [extensions.blender.org/add-ons/ctrl-def](https://extensions.blender.org/add-ons/ctrl-def/) (Min Blender `4.2.0`) |
+| **GitHub Release** | [`v1.0.0`](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.0.0) (`ctrl_def-1.0.0.zip` + SHA256) |
+| **Local Validated** | `v1.0.0` (HEAD `3922272`) — `72/72` checks (`64` functional + `8` snapshot/diff) on Blender `5.2.0 LTS` (`VERIFY_OK`, UI probe `56` labels IT/EN `flagged=0`, clean install & `0.6.0 -> 1.0.0` upgrade verified) |
+
 ---
 
 ## 🆕 What's New in v1.0.0
@@ -42,7 +75,7 @@ The `1.0` is not "more features": it is the promise that rigs, presets and `.ble
 - No rename or removal of properties, `bl_idname`, Bone Collections or registry keys: `0.5.x`/`0.6.x` presets and saved `.blend` files stay valid.
 - Every rig generated from `0.2.0` on is migratable in one click, with a report of what was moved (`ctrl_def.rig_migrate`).
 - Every release passes a visible GUI gate, on top of the headless tests.
-- Test counts in `README.md` and `CHANGELOG.md` are the ones from the log, not estimates: **69 tests** (61 functional + 8 snapshot/diff), **29 operators** in the `ctrl_def.*` namespace.
+- Test counts in `README.md` and `CHANGELOG.md` are the ones from the log, not estimates: **72 tests** (64 functional + 8 snapshot/diff), **29 operators** in the `ctrl_def.*` namespace.
 
 ### Historical: v0.6.0
 
@@ -100,34 +133,6 @@ IK/FK switch driver on every chain (`ctrl_def.apply_ik_fk`), Snap FK → IK (`ct
 
 ---
 
-## 📸 Demo Videos (v0.6.0 archive)
-
-| Video | Format | Content |
-|---|---|---|
-| `CTRL_DEF_v0.5_trailer_v2_16x9.mp4` | 1920x1080 (16:9), 44 s, no audio | [Trailer 16:9](https://github.com/PieroFra/def-controller-auto/releases/download/v0.5.1/CTRL_DEF_v0.5_trailer_v2_16x9.mp4) |
-| `CTRL_DEF_v0.5_short_v2_9x16.mp4` | 1080x1920 (9:16), 37 s, voiceover | [Short 9:16](https://github.com/PieroFra/def-controller-auto/releases/download/v0.5.1/CTRL_DEF_v0.5_short_v2_9x16.mp4) |
-
-Both files are attached to the [GitHub Release](https://github.com/PieroFra/def-controller-auto/releases/tag/v0.6.0).
-
----
-
-## 🔄 Before / After Example (Names, Hierarchy and Attributes)
-
-Sample chain (left arm) with the *Biped Arm (Cube)* preset:
-
-| Aspect | Deform bones (before) | Default controllers (after) | Controllers with optional prefix (after) |
-|---|---|---|---|
-| **Names** | `DEF_arm.L` → `DEF_forearm.L` → `DEF_hand.L` | `arm.L` → `forearm.L` → `hand.L` | `CTRL_arm.L` → `CTRL_forearm.L` → `CTRL_hand.L` |
-| **`use_deform`** | `True` | `False` | `False` |
-| **Bone Collection** | n/a (original rig) | `CTRLS` | `CTRLS` |
-| **Custom shape** | n/a | `CTRL_DEF_SHAPE_CUBE` (shared) | `CTRL_DEF_SHAPE_CUBE` (shared) |
-| **Hierarchy** | Deform chain | FK chain (`forearm.L` child of `arm.L`) | FK chain (`CTRL_forearm.L` child of `CTRL_arm.L`) |
-| **Dependency Cycle with A.C.T.D.** | n/a | **None** | **None** |
-
-Controllers copy position, orientation and roll from their `DEF_` bones, but they do not deform the mesh (`use_deform = False`) and live in the dedicated `"CTRLS"` Bone Collection.
-
----
-
 ## 🔗 1-Click Synergy with Auto Copy Transforms DEF (A.C.T.D.)
 
 CTRL_DEF is the natural companion of **A.C.T.D.** (Auto Copy Transforms DEF):
@@ -167,7 +172,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_tests.ps1
 blender --background --factory-startup --python scripts/run_ctrl_def_tests.py
 ```
 
-The runners print the suite verdict: `VERDETTO: OK passati=<n> falliti=0 totale=<n>` (exit code 0) or `VERDETTO: FAIL ...` (exit code 1). Last local result on Blender 5.2.0 LTS: `passati=69 falliti=0 totale=69` (61 functional + 8 snapshot/diff; see `tests/test_out.txt`).
+The runners print the suite verdict: `VERDETTO: OK passati=<n> falliti=0 totale=<n>` (exit code 0) or `VERDETTO: FAIL ...` (exit code 1). Last local result on Blender 5.2.0 LTS: `passati=72 falliti=0 totale=72` (64 functional + 8 snapshot/diff; see `tools\scripts\gate.ps1`).
 
 ---
 
@@ -260,7 +265,7 @@ All 29 operation ids live in the `ctrl_def.*` namespace and are also reachable v
 - **Multi-chain bake**: `ctrl_def.bake_ik_to_fk` bakes every selected chain in one pass; snap and bake respect the Pose-Mode selection.
 - **Dynamic IT/EN** on `ik_pole_source`, `ik_target_space` and `bone_layer_filter` (previously frozen at import time).
 - **GUI gate in the release checklist**: every release passes a scripted gate in a real Blender window.
-- 69 tests green (61 functional + 8 snapshot/diff).
+- 72 tests green (64 functional + 8 snapshot/diff).
 
 ### `v0.4.0`: IK Chain & Space Switching
 - **IK chain length**: `ik_chain_length` (1-8) on the selected controller chain.
