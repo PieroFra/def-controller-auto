@@ -1,4 +1,5 @@
 # Modulo generazione: helper e operatore di creazione dei controller.
+import json
 import math
 
 import bpy
@@ -6,7 +7,7 @@ from mathutils import Vector
 from bpy.types import Operator
 
 from .ctrl_def_i18n import tr
-from .ctrl_def_registry import _mark_generated_batch
+from .ctrl_def_registry import _mark_generated_batch, _read_registry
 from .ctrl_def_shapes import _is_def_bone, _mirror_name
 
 # ===========================================================================
@@ -21,28 +22,36 @@ def _pipeline_steps(stg):
     mode = getattr(stg, "pipeline_mode", "DEF_CTRL")
     ctrl_prefix = stg.prefix_ctrl or ""
     if mode == "DEF_MCH_CTRL":
-        return [("DEF_", "MCH_", "MCH", "MCH"),
-                ("MCH_", ctrl_prefix, "CTRL", "CTRLS")]
-    if mode == "DEF_ORG_MCH_CTRL":
-        return [("DEF_", "ORG_", "ORG", "ORG"),
-                ("ORG_", "MCH_", "MCH", "MCH"),
-                ("MCH_", ctrl_prefix, "CTRL", "CTRLS")]
-    if mode == "MCH_ORG":
-        return [("MCH_", "ORG_", "ORG", "ORG")]
-    if mode == "ORG_CTRL":
-        return [("ORG_", ctrl_prefix, "CTRL", "CTRLS")]
-    # Default ("DEF_CTRL" o "CUSTOM"): il ruolo segue il prefisso controller
-    if ctrl_prefix.startswith("MCH"):
-        role, bcoll_name = "MCH", "MCH"
-    elif ctrl_prefix.startswith("ORG"):
-        role, bcoll_name = "ORG", "ORG"
+        steps = [("DEF_", "MCH_", "MCH", "MCH"),
+                 ("MCH_", ctrl_prefix, "CTRL", "CTRLS")]
+    elif mode == "DEF_ORG_MCH_CTRL":
+        steps = [("DEF_", "ORG_", "ORG", "ORG"),
+                 ("ORG_", "MCH_", "MCH", "MCH"),
+                 ("MCH_", ctrl_prefix, "CTRL", "CTRLS")]
+    elif mode == "MCH_ORG":
+        steps = [("MCH_", "ORG_", "ORG", "ORG")]
+    elif mode == "ORG_CTRL":
+        steps = [("ORG_", ctrl_prefix, "CTRL", "CTRLS")]
     else:
-        role, bcoll_name = "CTRL", "CTRLS"
-    return [(stg.prefix_def, ctrl_prefix, role, bcoll_name)]
+        # Default ("DEF_CTRL" o "CUSTOM"): il ruolo segue il prefisso controller
+        if ctrl_prefix.startswith("MCH"):
+            role, bcoll_name = "MCH", "MCH"
+        elif ctrl_prefix.startswith("ORG"):
+            role, bcoll_name = "ORG", "ORG"
+        else:
+            role, bcoll_name = "CTRL", "CTRLS"
+        steps = [(stg.prefix_def, ctrl_prefix, role, bcoll_name)]
+    custom_bcoll = (getattr(stg, "custom_collection_name", "") or "").strip()
+    if custom_bcoll and steps:
+        src_p, dst_p, role, _ = steps[-1]
+        steps[-1] = (src_p, dst_p, role, custom_bcoll)
+    return steps
 
 
-def _is_source_bone_for_gen(bone, prefix_def, prefix_ctrl):
+def _is_source_bone_for_gen(bone, prefix_def, prefix_ctrl, source_mode="PREFIX"):
     """True se il bone e' un candidato valido per la generazione controller."""
+    if source_mode == "SELECTED":
+        return True
     if prefix_def:
         return _is_def_bone(bone, prefix_def)
     if bone.name.startswith(("MCH_", "ORG_", "IK_")):
@@ -53,7 +62,7 @@ def _is_source_bone_for_gen(bone, prefix_def, prefix_ctrl):
 
 
 def _collect_def_bones(ebones, stg):
-    """Raccoglie i bone DEF selezionati in Edit Mode.
+    """Raccoglie i bone sorgente selezionati in Edit Mode.
 
     Se stg.mirror e' attivo aggiunge la controparte specchiata L/R, ma solo se
     esiste davvero nell'armatura e se non e' gia' nella lista: nessun bone
@@ -62,7 +71,8 @@ def _collect_def_bones(ebones, stg):
     """
     prefix_def = getattr(stg, "prefix_def", "DEF_") or ""
     prefix_ctrl = getattr(stg, "prefix_ctrl", "") or ""
-    sel = [b for b in ebones if b.select and _is_source_bone_for_gen(b, prefix_def, prefix_ctrl)]
+    source_mode = getattr(stg, "source_mode", "PREFIX") or "PREFIX"
+    sel = [b for b in ebones if b.select and _is_source_bone_for_gen(b, prefix_def, prefix_ctrl, source_mode)]
     da_fare = []
     visti = set()
     for b in sel:
@@ -72,19 +82,24 @@ def _collect_def_bones(ebones, stg):
             mname = _mirror_name(b.name)
             if mname != b.name and mname not in visti:
                 mb = ebones.get(mname)
-                if mb is not None and _is_source_bone_for_gen(mb, prefix_def, prefix_ctrl):
+                if mb is not None and _is_source_bone_for_gen(mb, prefix_def, prefix_ctrl, source_mode):
                     da_fare.append(mb)
                     visti.add(mname)
     return da_fare
 
 
-def _create_ctrl_edit_bones(ebones, da_fare, stg, src_prefix=None, dst_prefix=None, role="CTRL"):
+def _create_ctrl_edit_bones(ebones, da_fare, stg, src_prefix=None, dst_prefix=None,
+                            role="CTRL", riusa_ok=None):
     """Crea o aggiorna gli EditBone dei controller ricalcando i bone sorgente.
 
     Il controller e' un bone dell'armatura, non un oggetto: ne copia head,
     tail e roll, con guardia sul bone di lunghezza zero, e ha sempre
     use_deform = False. src_prefix / dst_prefix servono agli step della
     pipeline multi-livello; se assenti valgono i prefissi di stg.
+    riusa_ok e' l'insieme dei nomi che un bone esistente puo' avere per essere
+    riutilizzato (registry dei controller + bone creati negli step precedenti
+    dello stesso run): un bone esterno con lo stesso nome NON viene dirottato,
+    si crea un nome unico e Blender disambigua con il suffisso .001.
     Restituisce (created, def_to_ctrl_name): la lista delle coppie
     (nome controller, nome sorgente) e la mappa sorgente -> controller.
     """
@@ -103,8 +118,15 @@ def _create_ctrl_edit_bones(ebones, da_fare, stg, src_prefix=None, dst_prefix=No
             else:
                 name = "CTRL_" + base_name
         ebone = ebones.get(name)
+        if ebone is not None and riusa_ok is not None and name not in riusa_ok:
+            # Collisione con un bone esistente non generato da CTRL_DEF:
+            # non va spostato ne' registrato, si crea un nome nuovo.
+            ebone = None
         if ebone is None:
             ebone = ebones.new(name)
+        # ebones.new disambigua le collisioni con il suffisso .001: il nome
+        # valido e' quello del bone creato, non quello richiesto.
+        name = ebone.name
         ebone.head = b.head.copy()
         if (b.tail - b.head).length > 1e-6:
             ebone.tail = b.tail.copy()
@@ -256,10 +278,16 @@ class CTRLDEF_OT_generate(Operator):
             steps = _pipeline_steps(stg)
             correnti = da_fare
             configurati = []
+            # Nomi che un bone esistente puo' avere per essere riutilizzato:
+            # i controller gia' registrati e quelli creati negli step precedenti
+            # dello stesso run. Un bone esterno omonimo non va dirottato.
+            riusa_ok = set(_read_registry(arm))
             for src_p, dst_p, role, bcoll_name in steps:
                 created_step, mappa_step = _create_ctrl_edit_bones(
                     ebones, correnti, stg,
-                    src_prefix=src_p, dst_prefix=dst_p, role=role)
+                    src_prefix=src_p, dst_prefix=dst_p, role=role,
+                    riusa_ok=riusa_ok)
+                riusa_ok.update(nm for nm, _ in created_step)
                 _assign_ctrl_parents(ebones, correnti, mappa_step, stg)
                 configurati.append((created_step, role, bcoll_name))
                 correnti = [ebones[nm] for nm, _ in created_step if nm in ebones]
@@ -276,17 +304,19 @@ class CTRLDEF_OT_generate(Operator):
                 bpy.ops.object.mode_set(mode='OBJECT')
         # La collection dei bone sorgente che portano davvero il prefisso
         # segue il prefisso stesso (MCH, ORG o DEF): senza candidati non nasce,
-        # cosi' le pipeline MCH_ORG e ORG_CTRL non lasciano mai una collection
-        # "DEF" vuota.
+        # cosi' le pipeline MCH_ORG, ORG_CTRL e la modalita' SELECTED non
+        # lasciano mai una collection "DEF" vuota o indesiderata.
+        source_mode = getattr(stg, "source_mode", "PREFIX") or "PREFIX"
         prefix_def = getattr(stg, "prefix_def", "DEF_") or "DEF_"
         bone_da_def = []
-        for nome_def in def_names:
-            bone_def = arm.data.bones.get(nome_def)
-            if bone_def is None or not bone_def.name.startswith(prefix_def):
-                continue
-            if not _is_def_bone(bone_def, prefix_def):
-                continue
-            bone_da_def.append(bone_def)
+        if source_mode == "PREFIX":
+            for nome_def in def_names:
+                bone_def = arm.data.bones.get(nome_def)
+                if bone_def is None or not bone_def.name.startswith(prefix_def):
+                    continue
+                if not _is_def_bone(bone_def, prefix_def):
+                    continue
+                bone_da_def.append(bone_def)
         if bone_da_def:
             # I bone nativi MCH_/ORG_ non vanno etichettati come DEF.
             if prefix_def.startswith("MCH"):
@@ -306,6 +336,23 @@ class CTRLDEF_OT_generate(Operator):
         for created_step, role, bcoll_name in configurati:
             n_ctrl = _configure_ctrl_pose_bones(
                 arm, created_step, stg, role=role, bcoll_name=bcoll_name)
+        # La collection custom usata dalla generazione viene tracciata
+        # sull'armatura: ctrl_def.remove la potra' potare quando resta vuota.
+        custom_bcoll = (getattr(stg, "custom_collection_name", "") or "").strip()
+        if custom_bcoll and arm.data.collections.get(custom_bcoll) is not None:
+            try:
+                tracciate = json.loads(arm.data.get("_ctrl_def_bcolls_custom") or "[]")
+            except Exception:
+                tracciate = []
+            if not isinstance(tracciate, list):
+                tracciate = []
+            if custom_bcoll not in tracciate:
+                tracciate.append(custom_bcoll)
+                arm.data["_ctrl_def_bcolls_custom"] = json.dumps(tracciate)
+        # Vincolo automatico opzionale subito dopo la generazione della catena.
+        if getattr(stg, "auto_bind_on_generate", False):
+            from .ctrl_def_operators import _apply_native_bindings
+            _apply_native_bindings(arm, _read_registry(arm), stg)
         # I widget non nascono con i controller: li crea l'utente a parte con
         # ctrl_def.create_widget, quando Bone Widget e' disponibile.
         # Il widget si assegna in Pose Mode: si torna in Object Mode

@@ -3514,6 +3514,8 @@ def test_ui_and_depsgraph_optimization():
             registro[chiave] = []
         finto = type("FintoPanel", (), {"layout": _FakeLayout()})()
         mod.CTRLDEF_PT_panel.draw(finto, bpy.context)
+        if hasattr(mod, "CTRLDEF_PT_constraints"):
+            mod.CTRLDEF_PT_constraints.draw(finto, bpy.context)
 
     _disegna()
     for chiave in ("sec.setup", "sec.controller", "sec.advanced", "sec.guide"):
@@ -4573,6 +4575,58 @@ def test_rig_score_e_naming_doctor_su_mesh_attiva():
     reg_nd = mod._read_registry(arm_obj)
     assert reg_nd == {"arm_ctrl.L": {"def": "DEF_arm_new.L"}}, \
         f"Registry non aggiornato dopo la rinomina: {reg_nd!r}"
+
+
+def test_v110_impilazione_assi_track_e_child_of_inverse():
+    # Impilazione multi-constraint (bind_stack_mode=True): COPY_ROTATION (solo X/Z)
+    # + COPY_LOCATION (solo Y) + DAMPED_TRACK (-Y) convivono sullo stesso bone,
+    # e CHILD_OF calcola inverse_matrix reale dal target senza salti.
+    arm_obj, arm_data, stg = _v110_catena_due_def()
+    try:
+        assert bpy.ops.ctrl_def.generate() == {'FINISHED'}
+        stg.bind_stack_mode = True
+        stg.bind_constraint_type = "COPY_ROTATION"
+        stg.bind_use_x, stg.bind_use_y, stg.bind_use_z = True, False, True
+        assert bpy.ops.ctrl_def.bind_actd() == {'FINISHED'}
+
+        stg.bind_constraint_type = "COPY_LOCATION"
+        stg.bind_use_x, stg.bind_use_y, stg.bind_use_z = False, True, False
+        assert bpy.ops.ctrl_def.bind_actd() == {'FINISHED'}
+
+        stg.bind_constraint_type = "DAMPED_TRACK"
+        stg.bind_track_axis = "TRACK_NEGATIVE_Y"
+        assert bpy.ops.ctrl_def.bind_actd() == {'FINISHED'}
+
+        pb = arm_obj.pose.bones["DEF_a"]
+        nomi = sorted(c.name for c in pb.constraints if c.name.startswith("CTRL_DEF_"))
+        assert nomi == [
+            "CTRL_DEF_COPY_LOCATION",
+            "CTRL_DEF_COPY_ROTATION",
+            "CTRL_DEF_DAMPED_TRACK",
+        ], f"Impilazione fallita: {nomi}"
+        c_rot = pb.constraints["CTRL_DEF_COPY_ROTATION"]
+        assert (c_rot.use_x, c_rot.use_y, c_rot.use_z) == (True, False, True)
+        c_loc = pb.constraints["CTRL_DEF_COPY_LOCATION"]
+        assert (c_loc.use_x, c_loc.use_y, c_loc.use_z) == (False, True, False)
+        c_trk = pb.constraints["CTRL_DEF_DAMPED_TRACK"]
+        assert c_trk.track_axis == "TRACK_NEGATIVE_Y"
+
+        # CHILD_OF con inverse_matrix reale (ctrl_pb.matrix.inverted())
+        stg.bind_stack_mode = False
+        stg.bind_constraint_type = "CHILD_OF"
+        assert bpy.ops.ctrl_def.bind_actd() == {'FINISHED'}
+        c_ch = pb.constraints.get("CTRL_DEF_CHILD_OF")
+        assert c_ch is not None
+        expected_inv = arm_obj.pose.bones["CTRL_a"].matrix.inverted()
+        for r in range(4):
+            for col in range(4):
+                assert abs(c_ch.inverse_matrix[r][col] - expected_inv[r][col]) < 1e-4
+
+        # Remove pulisce tutto lo stack
+        assert bpy.ops.ctrl_def.remove() == {'FINISHED'}
+        assert _v110_constraint_ctrl_def(arm_obj) == []
+    finally:
+        _reset()
 
 
 if __name__ == "__main__":
@@ -6053,6 +6107,318 @@ def test_real_assets_rig_sintetici_and_audit_rig():
         _reset()
 
 
+def test_v110_flexible_chain_custom_collection_and_constraints():
+    # v1.1.0: generazione da bone arbitrari senza DEF_, Bone Collection custom,
+    # constraint flessibili nativi (COPY_ROTATION, DAMPED_TRACK, CHILD_OF) e
+    # auto_bind_on_generate in un solo click.
+    _reset()
+    arm_obj, arm_data = _new_armature("FlexChainV110")
+    bpy.ops.object.mode_set(mode='EDIT')
+    b1 = _add_bone(arm_data, "Spine", (0, 0, 0), (0, 0, 0.5))
+    b2 = _add_bone(arm_data, "Chest", (0, 0, 0.5), (0, 0, 1.0))
+    b2.parent = b1
+    b3 = _add_bone(arm_data, "Tail.001", (0, 0, 1.0), (0, 0, 1.5))
+    b3.parent = b2
+    for b in (b1, b2, b3):
+        b.select = True
+        b.select_head = True
+        b.select_tail = True
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.source_mode = "SELECTED"
+    stg.prefix_ctrl = "FK_"
+    stg.custom_collection_name = "My_Custom_Chain"
+    stg.bind_constraint_type = "COPY_ROTATION"
+    stg.bind_space = "LOCAL"
+    stg.bind_influence = 0.75
+    stg.auto_bind_on_generate = True
+
+    res = bpy.ops.ctrl_def.generate()
+    assert res == {'FINISHED'}, f"generate v1.1.0 fallito: {res}"
+
+    # 1. Nessuna collection DEF creata in modalita' SELECTED
+    assert arm_data.collections.get("DEF") is None, "Collection DEF indesiderata in SELECTED"
+    # 2. Custom Bone Collection creata e popolata
+    bcoll = arm_data.collections.get("My_Custom_Chain")
+    assert bcoll is not None, "Custom Bone Collection My_Custom_Chain non creata"
+    for src in ("Spine", "Chest", "Tail.001"):
+        ctrl_name = "FK_" + src
+        assert ctrl_name in arm_data.bones, f"Controller {ctrl_name} mancante"
+        assert bcoll.name in [c.name for c in arm_data.bones[ctrl_name].collections], \
+            f"{ctrl_name} non assegnato a {bcoll.name}"
+        pb = arm_obj.pose.bones[src]
+        con = pb.constraints.get("CTRL_DEF_COPY_ROTATION")
+        assert con is not None, f"Constraint COPY_ROTATION mancante su {src}"
+        assert con.type == 'COPY_ROTATION'
+        assert con.target == arm_obj and con.subtarget == ctrl_name
+        assert con.owner_space == 'LOCAL' and con.target_space == 'LOCAL'
+        assert abs(con.influence - 0.75) < 1e-4
+
+    # 3. Cambio constraint a DAMPED_TRACK e CHILD_OF via bind_actd
+    for ctype in ("DAMPED_TRACK", "CHILD_OF"):
+        stg.bind_constraint_type = ctype
+        stg.bind_influence = 0.5
+        res_b = bpy.ops.ctrl_def.bind_actd()
+        assert res_b == {'FINISHED'}, f"bind_actd {ctype} fallito: {res_b}"
+        con = arm_obj.pose.bones["Spine"].constraints.get("CTRL_DEF_" + ctype)
+        assert con is not None and con.type == ctype, f"Constraint {ctype} mancante"
+        assert con.subtarget == "FK_Spine"
+        assert abs(con.influence - 0.5) < 1e-4
+
+
+def _v110_catena_due_def():
+    """Armatura con DEF_a -> DEF_b e i due bone selezionati: (arm, arm_data, stg)."""
+    _reset()
+    arm_obj, arm_data = _new_armature("V110Reg")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _add_bone(arm_data, "DEF_a", (0, 0, 0), (0, 0, 0.5))
+    _add_bone(arm_data, "DEF_b", (0, 0, 0.5), (0, 0, 1.0), "DEF_a")
+    bpy.ops.object.mode_set(mode='OBJECT')
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.pipeline_mode = "DEF_CTRL"
+    stg.source_mode = "PREFIX"
+    stg.prefix_ctrl = "CTRL_"
+    stg.mirror = False
+    stg.custom_collection_name = ""
+    stg.auto_bind_on_generate = False
+    _seleziona_def(arm_obj, ("DEF_a", "DEF_b"))
+    return arm_obj, arm_data, stg
+
+
+def _v110_constraint_ctrl_def(arm_obj):
+    """Elenca i constraint CTRL_DEF_* come (bone, nome, tipo, subtarget)."""
+    trovati = []
+    for pb in arm_obj.pose.bones:
+        for c in pb.constraints:
+            if c.name.startswith("CTRL_DEF_"):
+                trovati.append((pb.name, c.name, c.type, c.subtarget))
+    return trovati
+
+
+def test_v110_bind_sostituisce_constraint_cambio_tipo():
+    # Cambiare bind_constraint_type sullo stesso rig deve sostituire il
+    # constraint CTRL_DEF_<tipo> precedente, non affiancarlo: due constraint
+    # attivi sullo stesso DEF producono un doppio driving.
+    arm_obj, arm_data, stg = _v110_catena_due_def()
+    try:
+        stg.auto_bind_on_generate = True
+        stg.bind_constraint_type = "COPY_TRANSFORMS"
+        stg.bind_influence = 1.0
+        assert bpy.ops.ctrl_def.generate() == {'FINISHED'}, "generate fallito"
+        stg.bind_constraint_type = "COPY_ROTATION"
+        stg.bind_influence = 0.5
+        assert bpy.ops.ctrl_def.bind_actd() == {'FINISHED'}, "bind fallito"
+        for nome_def in ("DEF_a", "DEF_b"):
+            nomi = [c.name for c in arm_obj.pose.bones[nome_def].constraints
+                    if c.name.startswith("CTRL_DEF_")]
+            assert nomi == ["CTRL_DEF_COPY_ROTATION"], \
+                f"{nome_def}: constraint residui {nomi} dopo il cambio tipo"
+            con = arm_obj.pose.bones[nome_def].constraints["CTRL_DEF_COPY_ROTATION"]
+            assert abs(con.influence - 0.5) < 1e-4, f"influenza non aggiornata: {con.influence}"
+    finally:
+        _reset()
+
+
+def test_v110_collisione_bone_esterno_non_dirottato():
+    # In SELECTED con prefix_ctrl="" un bone pre-esistente che occupa il nome
+    # controller atteso (CTRL_foo) non deve essere spostato ne' registrato:
+    # la generazione crea un nome unico con suffisso .001.
+    _reset()
+    mod = _addon_module()
+    arm_obj, arm_data = _new_armature("V110Coll")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _add_bone(arm_data, "foo", (0, 5, 0), (0, 5, 0.4))
+    _add_bone(arm_data, "CTRL_foo", (9, 9, 9), (9, 9, 9.4), select=False)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.source_mode = "SELECTED"
+    stg.prefix_ctrl = ""
+    stg.mirror = False
+    _seleziona_def(arm_obj, ("foo",))
+    try:
+        res = bpy.ops.ctrl_def.generate()
+        assert res == {'FINISHED'}, f"generate fallito: {res}"
+        # Il bone esterno resta al suo posto e fuori dal registro
+        pb = arm_obj.pose.bones["CTRL_foo"]
+        head = tuple(round(v, 3) for v in pb.bone.head_local)
+        assert head == (9.0, 9.0, 9.0), f"bone esterno spostato: {head}"
+        reg = mod._read_registry(arm_obj)
+        assert "CTRL_foo" not in reg, f"bone esterno registrato: {sorted(reg)}"
+        # Il controller del sorgente esiste con nome disambiguato
+        creati = [k for k, v in reg.items() if v.get("def") == "foo"]
+        assert len(creati) == 1 and creati[0] != "CTRL_foo", \
+            f"controller del sorgente 'foo' mancante: {sorted(reg)}"
+        assert arm_data.bones.get(creati[0]) is not None
+        # Remove con il nome disambiguato: pulizia completa
+        assert bpy.ops.ctrl_def.remove() == {'FINISHED'}, "remove fallito"
+        assert mod._read_registry(arm_obj) == {}, "registro non svuotato"
+        assert arm_data.bones.get(creati[0]) is None, "controller superstite"
+        assert arm_data.bones.get("CTRL_foo") is not None, "bone esterno perso"
+    finally:
+        _reset()
+
+
+def test_v110_custom_collection_prune_dopo_remove():
+    # La Bone Collection custom creata dalla generazione e' gestita: dopo
+    # ctrl_def.remove, se vuota, va rimossa come CTRLS/MCH/ORG.
+    arm_obj, arm_data, stg = _v110_catena_due_def()
+    try:
+        stg.custom_collection_name = "My_Custom_Chain"
+        assert bpy.ops.ctrl_def.generate() == {'FINISHED'}, "generate fallito"
+        bcoll = arm_data.collections.get("My_Custom_Chain")
+        assert bcoll is not None and len(bcoll.bones) == 2, \
+            "custom collection non popolata: " + \
+            str([b.name for b in bcoll.bones] if bcoll else None)
+        assert bpy.ops.ctrl_def.remove() == {'FINISHED'}, "remove fallito"
+        assert arm_data.collections.get("My_Custom_Chain") is None, \
+            "custom collection vuota superstite dopo remove"
+        # Nuova generazione dopo remove: la custom collection torna
+        assert bpy.ops.ctrl_def.generate() == {'FINISHED'}, "rigenerazione fallita"
+        bcoll = arm_data.collections.get("My_Custom_Chain")
+        assert bcoll is not None and len(bcoll.bones) == 2, \
+            "custom collection non ricreata alla rigenerazione"
+    finally:
+        _reset()
+
+
+def test_remove_constraint_bind_senza_subtarget():
+    # La pulizia di remove riconosce per nome tutta la famiglia CTRL_DEF_<tipo>
+    # del binder: anche un constraint con subtarget vuoto (rig storico o
+    # subtarget cancellato a mano) non deve sopravvivere a ctrl_def.remove.
+    arm_obj, arm_data, stg = _v110_catena_due_def()
+    mod = _addon_module()
+    try:
+        assert bpy.ops.ctrl_def.generate() == {'FINISHED'}, "generate fallito"
+        # Constraint "storico" senza subtarget su un bone che remove non tocca
+        pb_extra = arm_obj.pose.bones["DEF_b"]
+        con = pb_extra.constraints.new('COPY_ROTATION')
+        con.name = "CTRL_DEF_COPY_ROTATION"
+        con.target = arm_obj
+        con.subtarget = ""
+        assert bpy.ops.ctrl_def.remove() == {'FINISHED'}, "remove fallito"
+        residui = _v110_constraint_ctrl_def(arm_obj)
+        assert residui == [], f"constraint CTRL_DEF_* superstite: {residui}"
+        assert mod._read_registry(arm_obj) == {}, "registro non svuotato"
+    finally:
+        _reset()
+
+
+def test_v110_impilazione_assi_track_e_child_of_inverse():
+    # Impilazione multi-constraint (bind_stack_mode=True): COPY_ROTATION (solo X/Z)
+    # + COPY_LOCATION (solo Y) + DAMPED_TRACK (-Y) convivono sullo stesso bone,
+    # e CHILD_OF calcola inverse_matrix reale dal target senza salti.
+    arm_obj, arm_data, stg = _v110_catena_due_def()
+    try:
+        assert bpy.ops.ctrl_def.generate() == {'FINISHED'}
+        stg.bind_stack_mode = True
+        stg.bind_constraint_type = "COPY_ROTATION"
+        stg.bind_use_x, stg.bind_use_y, stg.bind_use_z = True, False, True
+        assert bpy.ops.ctrl_def.bind_actd() == {'FINISHED'}
+
+        stg.bind_constraint_type = "COPY_LOCATION"
+        stg.bind_use_x, stg.bind_use_y, stg.bind_use_z = False, True, False
+        assert bpy.ops.ctrl_def.bind_actd() == {'FINISHED'}
+
+        stg.bind_constraint_type = "DAMPED_TRACK"
+        stg.bind_track_axis = "TRACK_NEGATIVE_Y"
+        assert bpy.ops.ctrl_def.bind_actd() == {'FINISHED'}
+
+        pb = arm_obj.pose.bones["DEF_a"]
+        nomi = sorted(c.name for c in pb.constraints if c.name.startswith("CTRL_DEF_"))
+        assert nomi == [
+            "CTRL_DEF_COPY_LOCATION",
+            "CTRL_DEF_COPY_ROTATION",
+            "CTRL_DEF_DAMPED_TRACK",
+        ], f"Impilazione fallita: {nomi}"
+        c_rot = pb.constraints["CTRL_DEF_COPY_ROTATION"]
+        assert (c_rot.use_x, c_rot.use_y, c_rot.use_z) == (True, False, True)
+        c_loc = pb.constraints["CTRL_DEF_COPY_LOCATION"]
+        assert (c_loc.use_x, c_loc.use_y, c_loc.use_z) == (False, True, False)
+        c_trk = pb.constraints["CTRL_DEF_DAMPED_TRACK"]
+        assert c_trk.track_axis == "TRACK_NEGATIVE_Y"
+
+        # CHILD_OF con inverse_matrix reale (ctrl_pb.matrix.inverted())
+        stg.bind_stack_mode = False
+        stg.bind_constraint_type = "CHILD_OF"
+        assert bpy.ops.ctrl_def.bind_actd() == {'FINISHED'}
+        c_ch = pb.constraints.get("CTRL_DEF_CHILD_OF")
+        assert c_ch is not None
+        expected_inv = arm_obj.pose.bones["CTRL_a"].matrix.inverted()
+        for r in range(4):
+            for col in range(4):
+                assert abs(c_ch.inverse_matrix[r][col] - expected_inv[r][col]) < 1e-4
+
+        # Remove pulisce tutto lo stack
+        assert bpy.ops.ctrl_def.remove() == {'FINISHED'}
+        assert _v110_constraint_ctrl_def(arm_obj) == []
+    finally:
+        _reset()
+
+
+def test_v110_ui_due_pannelli_e_workflow_funzionale():
+    # Verifica funzionale completa v1.1.0:
+    # 1. Entrambi i pannelli (Auto Rig Layers + Constraint) registrati nella tab corretta.
+    # 2. Catena arbitraria senza DEF_ -> Bone Collection custom -> stack constraint
+    #    (COPY_ROTATION + COPY_LOCATION) -> posa reale in Pose Mode -> depsgraph eval
+    #    dimostra che il bone sorgente segue davvero rotazione e traslazione.
+    # 3. ctrl_def.remove() pulisce controller, stack constraint e collection custom vuota.
+    _reset()
+    mod = _addon_module()
+    assert hasattr(bpy.types, "CTRLDEF_PT_panel")
+    assert hasattr(bpy.types, "CTRLDEF_PT_constraints")
+    assert bpy.types.CTRLDEF_PT_panel.bl_category == "Auto Rig Layers"
+    assert bpy.types.CTRLDEF_PT_constraints.bl_category == "Auto Rig Layers"
+
+    arm_obj, arm_data = _new_armature("FuncV110")
+    bpy.ops.object.mode_set(mode='EDIT')
+    b1 = _add_bone(arm_data, "Tail.001", (0, 0, 0), (0, 0, 0.5))
+    b2 = _add_bone(arm_data, "Tail.002", (0, 0, 0.5), (0, 0, 1.0))
+    b2.parent = b1
+    for b in (b1, b2):
+        b.select = True
+        b.select_head = True
+        b.select_tail = True
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.source_mode = "SELECTED"
+    stg.prefix_ctrl = "FK_"
+    stg.custom_collection_name = "Tail_FK"
+    stg.bind_constraint_type = "COPY_ROTATION"
+    stg.bind_use_x, stg.bind_use_y, stg.bind_use_z = True, False, True
+    stg.bind_space = "WORLD"
+    stg.bind_influence = 1.0
+    stg.auto_bind_on_generate = True
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}
+
+    # Impila anche COPY_LOCATION (solo Y locale -> asse lungo il bone, +Z mondo)
+    stg.bind_stack_mode = True
+    stg.bind_constraint_type = "COPY_LOCATION"
+    stg.bind_space = "LOCAL"
+    stg.bind_use_x, stg.bind_use_y, stg.bind_use_z = False, True, False
+    assert bpy.ops.ctrl_def.bind_actd() == {'FINISHED'}
+
+    # Posa reale su FK_Tail.001 e verifica deformazione valutata su Tail.001
+    bpy.ops.object.mode_set(mode='POSE')
+    fk1 = arm_obj.pose.bones["FK_Tail.001"]
+    fk1.location = (0.0, 0.6, 0.0)
+    fk1.rotation_mode = 'XYZ'
+    fk1.rotation_euler = (0.5, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    src1 = arm_obj.pose.bones["Tail.001"]
+    assert abs(src1.matrix.translation.z - 0.6) < 1e-3, f"Traslazione lungo il bone (+Z) non seguita: {src1.matrix.translation}"
+    assert (src1.matrix.to_quaternion().rotation_difference(fk1.matrix.to_quaternion()).angle) < 1e-3, \
+        f"Rotazione non seguita: src={src1.matrix.to_euler('XYZ')} fk={fk1.matrix.to_euler('XYZ')}"
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+    # Pulizia completa
+    assert bpy.ops.ctrl_def.remove() == {'FINISHED'}
+    assert mod._read_registry(arm_obj) == {}
+    assert _v110_constraint_ctrl_def(arm_obj) == []
+    assert arm_data.collections.get("Tail_FK") is None
+
+
 if __name__ == "__main__":
     _TEST = (
         test_registration_elements,
@@ -6116,6 +6482,13 @@ if __name__ == "__main__":
         test_bug_hunt_ui_and_driver_fixes,
         test_realistic_biped_deformed_mesh_all_29_ops,
         test_real_assets_rig_sintetici_and_audit_rig,
+        test_v110_flexible_chain_custom_collection_and_constraints,
+        test_v110_bind_sostituisce_constraint_cambio_tipo,
+        test_v110_collisione_bone_esterno_non_dirottato,
+        test_v110_custom_collection_prune_dopo_remove,
+        test_remove_constraint_bind_senza_subtarget,
+        test_v110_impilazione_assi_track_e_child_of_inverse,
+        test_v110_ui_due_pannelli_e_workflow_funzionale,
     )
     _passati = 0
     _falliti = 0

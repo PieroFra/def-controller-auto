@@ -104,6 +104,52 @@ def _items_bone_layer_filter(self, context):
     return _cache_items(5, voci)
 
 
+def _items_source_mode(self, context):
+    """Sorgente dei bone per la generazione: per prefisso o qualsiasi selezionato."""
+    voci = [
+        ("PREFIX", tr("source.prefix"), tr("source.prefix_tip")),
+        ("SELECTED", tr("source.selected"), tr("source.selected_tip")),
+    ]
+    return _cache_items(6, voci)
+
+
+def _items_bind_constraint(self, context):
+    """Tipo di constraint applicato dal binder nativo."""
+    voci = [
+        ("COPY_TRANSFORMS", tr("con.copy_transforms"), ""),
+        ("COPY_ROTATION", tr("con.copy_rotation"), ""),
+        ("COPY_LOCATION", tr("con.copy_location"), ""),
+        ("COPY_SCALE", tr("con.copy_scale"), ""),
+        ("DAMPED_TRACK", tr("con.damped_track"), ""),
+        ("TRACK_TO", tr("con.track_to"), ""),
+        ("CHILD_OF", tr("con.child_of"), ""),
+    ]
+    return _cache_items(7, voci)
+
+
+def _items_bind_space(self, context):
+    """Spazio di valutazione owner/target del constraint nativo."""
+    voci = [
+        ("WORLD", tr("space.world"), ""),
+        ("POSE", tr("space.pose"), ""),
+        ("LOCAL", tr("space.local"), ""),
+    ]
+    return _cache_items(8, voci)
+
+
+def _items_bind_track_axis(self, context):
+    """Asse di puntamento per DAMPED_TRACK e TRACK_TO."""
+    voci = [
+        ("TRACK_Y", "+Y", ""),
+        ("TRACK_NEGATIVE_Y", "-Y", ""),
+        ("TRACK_X", "+X", ""),
+        ("TRACK_NEGATIVE_X", "-X", ""),
+        ("TRACK_Z", "+Z", ""),
+        ("TRACK_NEGATIVE_Z", "-Z", ""),
+    ]
+    return _cache_items(9, voci)
+
+
 def _on_pipeline_update(self, context):
     """Allinea i prefissi DEF/CTRL alla pipeline scelta.
 
@@ -252,4 +298,38 @@ class CTRLDEF_PG_settings(PropertyGroup):
         name=tr("panel.ik_fk_switch"), default=1.0, min=0.0, max=1.0,
         subtype='FACTOR', update=_on_ik_fk_update,
         description=tr("tip.prop.ik_fk_switch"))
+    # Catene flessibili, Bone Collection custom e constraint nativi (v1.1.0).
+    # Non entrano in _SETTINGS_KEYS, cosi' i preset salvati restano compatibili.
+    source_mode: EnumProperty(
+        name=tr("panel.source_mode"),
+        description=tr("tip.prop.source_mode"),
+        items=_items_source_mode)
+    custom_collection_name: StringProperty(
+        name=tr("panel.custom_collection"), default="",
+        description=tr("tip.prop.custom_collection"))
+    bind_constraint_type: EnumProperty(
+        name=tr("panel.bind_constraint"),
+        description=tr("tip.prop.bind_constraint"),
+        items=_items_bind_constraint)
+    bind_space: EnumProperty(
+        name=tr("panel.bind_space"),
+        description=tr("tip.prop.bind_space"),
+        items=_items_bind_space)
+    bind_influence: FloatProperty(
+        name=tr("panel.bind_influence"), default=1.0, min=0.0, max=1.0,
+        subtype='FACTOR',
+        description=tr("tip.prop.bind_influence"))
+    auto_bind_on_generate: BoolProperty(
+        name=tr("panel.auto_bind"), default=False,
+        description=tr("tip.prop.auto_bind"))
+    bind_stack_mode: BoolProperty(
+        name=tr("panel.bind_stack"), default=False,
+        description=tr("tip.prop.bind_stack"))
+    bind_use_x: BoolProperty(name="X", default=True)
+    bind_use_y: BoolProperty(name="Y", default=True)
+    bind_use_z: BoolProperty(name="Z", default=True)
+    bind_track_axis: EnumProperty(
+        name=tr("panel.bind_track_axis"),
+        description=tr("tip.prop.bind_track_axis"),
+        items=_items_bind_track_axis)
 

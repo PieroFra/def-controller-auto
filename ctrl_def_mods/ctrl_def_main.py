@@ -23,7 +23,7 @@ from .ctrl_def_operators import (CTRLDEF_OT_add_ik, CTRLDEF_OT_apply_ik_fk,
                                  CTRLDEF_OT_snap_ik_to_fk,
                                  CTRLDEF_OT_snap_fk_to_ik)
 from .ctrl_def_properties import CTRLDEF_PG_settings
-from .ctrl_def_ui import CTRLDEF_PT_panel
+from .ctrl_def_ui import CTRLDEF_PT_constraints, CTRLDEF_PT_panel
 
 # ===========================================================================
 # Registrazione
@@ -60,6 +60,7 @@ _classes = [
     CTRLDEF_OT_rig_migrate,
     CTRLDEF_OT_remove,
     CTRLDEF_PT_panel,
+    CTRLDEF_PT_constraints,
 ]
 
 

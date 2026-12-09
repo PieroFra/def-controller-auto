@@ -23,6 +23,13 @@ from .ctrl_def_shapes import (_bonewidget_available, _bonewidget_create,
 # l'operatore puo' spostare un bone. Le collection dell'utente restano intatte.
 _MANAGED_COLLECTIONS = ("CTRLS", "IK", "DEF", "MCH", "ORG")
 
+# Famiglia dei constraint applicati dal binder nativo: il bind possiede
+# l'intera famiglia CTRL_DEF_<tipo>, quindi un cambio di tipo deve
+# sostituire il constraint vecchio e la pulizia di remove li riconosce tutti.
+_TIPI_BIND = ("COPY_TRANSFORMS", "COPY_ROTATION", "COPY_LOCATION", "COPY_SCALE",
+              "DAMPED_TRACK", "TRACK_TO", "CHILD_OF")
+_NOMI_BIND = tuple("CTRL_DEF_" + t for t in _TIPI_BIND)
+
 
 def _coll_ensure(arm_data, name):
     coll = arm_data.collections.get(name)
@@ -121,7 +128,7 @@ def _remove_ctrl_constraints(arm, nomi_rimossi):
         for con in list(pbone.constraints):
             nome = getattr(con, "name", "")
             bersaglio = getattr(con, "subtarget", "")
-            if nome in ("CTRL_DEF_COPY_TRANSFORMS", "CTRL_DEF_IK"):
+            if nome in _NOMI_BIND + ("CTRL_DEF_IK",):
                 pbone.constraints.remove(con)
             elif bersaglio and bersaglio in nomi_rimossi:
                 pbone.constraints.remove(con)
@@ -261,6 +268,17 @@ class CTRLDEF_OT_remove(Operator):
     def _prune_empty_collections(arm):
         """Rimuove le collection gestite rimaste con zero bone."""
         nomi = ("CTRLS", "IK", "MCH", "ORG") + tuple(_CP_GRUPPI)
+        # Le collection custom tracciate alla generazione sono gestite
+        # anch'esse: se restano vuote dopo la rimozione dei controller vanno
+        # potate, altrimenti sporcherebbero la bacheca come le standard.
+        grezzo = arm.data.get("_ctrl_def_bcolls_custom")
+        if grezzo:
+            try:
+                extra = json.loads(grezzo)
+            except Exception:
+                extra = None
+            if isinstance(extra, list):
+                nomi = nomi + tuple(str(n) for n in extra if n)
         for nome in nomi:
             coll = arm.data.collections.get(nome)
             if coll is not None and len(coll.bones) == 0:
@@ -308,20 +326,61 @@ def _count_actd_bindings_for_arm(arm, data):
     return bound
 
 
-def _apply_native_bindings(arm, data):
-    """Constraint COPY_TRANSFORMS nativi dal registro proprietario."""
+def _apply_native_bindings(arm, data, stg=None):
+    """Constraint nativi flessibili dal registro proprietario (integrazione ACTD)."""
+    ctype = (getattr(stg, "bind_constraint_type", "COPY_TRANSFORMS") if stg else "COPY_TRANSFORMS") or "COPY_TRANSFORMS"
+    space = (getattr(stg, "bind_space", "WORLD") if stg else "WORLD") or "WORLD"
+    influence = float(getattr(stg, "bind_influence", 1.0)) if stg else 1.0
+    stack = bool(getattr(stg, "bind_stack_mode", False)) if stg else False
+    use_x = bool(getattr(stg, "bind_use_x", True)) if stg else True
+    use_y = bool(getattr(stg, "bind_use_y", True)) if stg else True
+    use_z = bool(getattr(stg, "bind_use_z", True)) if stg else True
+    track_axis = (getattr(stg, "bind_track_axis", "TRACK_Y") if stg else "TRACK_Y") or "TRACK_Y"
+    con_name = "CTRL_DEF_" + ctype
     done = 0
     for ctrl_name, info in data.items():
         def_name = info.get("def")
         pb = arm.pose.bones.get(def_name) if def_name else None
-        if pb is None or arm.pose.bones.get(ctrl_name) is None:
+        ctrl_pb = arm.pose.bones.get(ctrl_name)
+        if pb is None or ctrl_pb is None:
             continue
-        con = pb.constraints.get("CTRL_DEF_COPY_TRANSFORMS")
+        # Senza stack: sostituisce il vecchio constraint CTRL_DEF_* per evitare
+        # doppio driving. Con bind_stack_mode=True: impila constraint diversi
+        # (es. COPY_ROTATION + COPY_LOCATION) sullo stesso bone.
+        if not stack:
+            for vecchio in list(pb.constraints):
+                if vecchio.name in _NOMI_BIND and vecchio.name != con_name:
+                    pb.constraints.remove(vecchio)
+        con = pb.constraints.get(con_name)
+        if con is not None and con.type != ctype:
+            pb.constraints.remove(con)
+            con = None
         if con is None:
-            con = pb.constraints.new('COPY_TRANSFORMS')
-            con.name = "CTRL_DEF_COPY_TRANSFORMS"
+            con = pb.constraints.new(ctype)
+            con.name = con_name
         con.target = arm
         con.subtarget = ctrl_name
+        con.influence = influence
+        if ctype in ("COPY_LOCATION", "COPY_ROTATION", "COPY_SCALE"):
+            if hasattr(con, "use_x"):
+                con.use_x = use_x
+            if hasattr(con, "use_y"):
+                con.use_y = use_y
+            if hasattr(con, "use_z"):
+                con.use_z = use_z
+        if ctype in ("DAMPED_TRACK", "TRACK_TO") and hasattr(con, "track_axis"):
+            con.track_axis = track_axis
+        if ctype not in ("DAMPED_TRACK", "CHILD_OF"):
+            if hasattr(con, "owner_space"):
+                con.owner_space = space
+            if hasattr(con, "target_space"):
+                con.target_space = space
+        elif ctype == "CHILD_OF" and hasattr(con, "inverse_matrix"):
+            from mathutils import Matrix
+            try:
+                con.inverse_matrix = ctrl_pb.matrix.inverted()
+            except ValueError:
+                con.inverse_matrix = Matrix.Identity(4)
         done += 1
     return done
 
@@ -337,9 +396,19 @@ class CTRLDEF_OT_bind_actd(Operator):
 
     def _apply_actd(self, context, stg):
         """Integrazione diretta con ACTD: token sorgente CTRL, destinazione DEF."""
-        # Le pipeline multi-hop (DEF <- MCH <- CTRL o DEF <- ORG <- MCH <- CTRL)
-        # le vincola il percorso nativo, che copre tutte le voci del registro.
+        # Le pipeline multi-hop, i constraint personalizzati, la modalita'
+        # SELECTED o le collection custom usano il binder nativo flessibile.
         if getattr(stg, "pipeline_mode", "DEF_CTRL") not in ("DEF_CTRL", "CUSTOM"):
+            return None
+        if getattr(stg, "source_mode", "PREFIX") != "PREFIX":
+            return None
+        if getattr(stg, "bind_constraint_type", "COPY_TRANSFORMS") != "COPY_TRANSFORMS":
+            return None
+        if getattr(stg, "bind_space", "WORLD") != "WORLD":
+            return None
+        if abs(float(getattr(stg, "bind_influence", 1.0)) - 1.0) > 1e-6:
+            return None
+        if (getattr(stg, "custom_collection_name", "") or "").strip():
             return None
         if not (hasattr(bpy.ops, "actd") and hasattr(bpy.ops.actd, "apply_transforms")):
             return None
@@ -369,9 +438,9 @@ class CTRLDEF_OT_bind_actd(Operator):
         """Conta i DEF già vincolati da ACTD verso il loro controller."""
         return _count_actd_bindings_for_arm(arm, data)
 
-    def _apply_native(self, arm, data):
-        """Constraint COPY_TRANSFORMS nativi dal registro proprietario."""
-        return _apply_native_bindings(arm, data)
+    def _apply_native(self, arm, data, stg=None):
+        """Constraint nativi flessibili dal registro proprietario."""
+        return _apply_native_bindings(arm, data, stg)
 
     def execute(self, context):
         arm = context.active_object
@@ -390,7 +459,7 @@ class CTRLDEF_OT_bind_actd(Operator):
             bound = self._count_actd_bindings(arm, data)
         # Percorso nativo: il pulsante funziona anche senza ACTD
         if bound == 0:
-            bound = self._apply_native(arm, data)
+            bound = self._apply_native(arm, data, stg)
         if arm.mode != 'OBJECT':
             bpy.ops.object.mode_set(mode='OBJECT')
         self.report({'INFO'}, tr("msg.bound") + ": " + str(bound))

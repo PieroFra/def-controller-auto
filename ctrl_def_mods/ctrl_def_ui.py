@@ -59,13 +59,19 @@ _LOCK_MODES = ("DEF_MCH_CTRL", "DEF_ORG_MCH_CTRL", "MCH_ORG", "ORG_CTRL")
 
 
 def _draw_settings(layout, stg):
-    """Setup: pipeline, prefissi dei bone e specchiatura L/R."""
-    layout.prop(stg, "pipeline_mode", text=tr("panel.pipeline"))
-    layout.prop(stg, "prefix_def", text=tr("panel.prefix_def"))
-    layout.prop(stg, "prefix_ctrl", text=tr("panel.prefix_ctrl"))
+    """Setup: sorgente, pipeline, prefissi, Bone Collection custom e mirror."""
+    layout.use_property_split = True
+    layout.use_property_decorate = False
+    col = layout.column(align=False)
+    col.prop(stg, "source_mode", text=tr("panel.source_mode"))
+    col.prop(stg, "pipeline_mode", text=tr("panel.pipeline"))
+    if getattr(stg, "source_mode", "PREFIX") == "PREFIX":
+        col.prop(stg, "prefix_def", text=tr("panel.prefix_def"))
+    col.prop(stg, "prefix_ctrl", text=tr("panel.prefix_ctrl"))
+    col.prop(stg, "custom_collection_name", text=tr("panel.custom_collection"))
     if getattr(stg, "pipeline_mode", "DEF_CTRL") in _LOCK_MODES:
-        layout.prop(stg, "lock_mch_org", text=tr("panel.lock_mch_org"))
-    layout.prop(stg, "mirror", text=tr("panel.mirror"))
+        col.prop(stg, "lock_mch_org", text=tr("panel.lock_mch_org"))
+    col.prop(stg, "mirror", text=tr("panel.mirror"))
 
 
 def _draw_widget_box(layout, stg):
@@ -132,23 +138,55 @@ def _draw_export_box(layout):
     row.operator("ctrl_def.load_pose", text=tr("op.load_pose"), icon='POSE_HLT')
 
 
-def _draw_actions(layout):
-    """Azione principale in evidenza, poi vincolo e azioni di contorno."""
+def _draw_actions(layout, stg=None):
+    """Azione principale in evidenza e azioni rapide organizzate su 2 righe."""
     col = layout.column(align=True)
     sub = col.row(align=True)
-    sub.scale_y = 1.3
+    sub.scale_y = 1.4
     sub.operator("ctrl_def.generate", text=tr("op.generate"), icon='BONE_DATA')
-    col.operator("ctrl_def.bind_actd", text=tr("op.bind_actd"),
+    if hasattr(layout, "separator"):
+        layout.separator(factor=0.4)
+    row1 = layout.row(align=True)
+    row1.operator("ctrl_def.auto_collection", text=tr("op.auto_collection"),
+                  icon='GROUP_BONE')
+    row1.operator("ctrl_def.character_picker", text=tr("op.character_picker"),
+                  icon='GROUP')
+    row2 = layout.row(align=True)
+    row2.operator("ctrl_def.handoff_animator", text=tr("op.handoff_animator"),
+                  icon='HIDE_OFF')
+    row2.operator("ctrl_def.restore_rigger", text=tr("op.restore_rigger"),
+                  icon='LOOP_BACK')
+
+
+def _draw_constraints_panel(layout, stg):
+    """Contenuto del pannello dedicato ai constraint (integrazione ACTD)."""
+    layout.use_property_split = True
+    layout.use_property_decorate = False
+    ctype = getattr(stg, "bind_constraint_type", "COPY_TRANSFORMS")
+    col = layout.column(align=False)
+    col.prop(stg, "bind_constraint_type", text=tr("panel.bind_constraint"))
+    if ctype in ("COPY_LOCATION", "COPY_ROTATION", "COPY_SCALE"):
+        row_ax = col.row(align=True)
+        row_ax.prop(stg, "bind_use_x", toggle=True)
+        row_ax.prop(stg, "bind_use_y", toggle=True)
+        row_ax.prop(stg, "bind_use_z", toggle=True)
+    elif ctype in ("DAMPED_TRACK", "TRACK_TO"):
+        col.prop(stg, "bind_track_axis", text=tr("panel.bind_track_axis"))
+    if ctype not in ("DAMPED_TRACK", "CHILD_OF"):
+        col.prop(stg, "bind_space", text=tr("panel.bind_space"))
+    col.prop(stg, "bind_influence", text=tr("panel.bind_influence"), slider=True)
+    if hasattr(col, "separator"):
+        col.separator(factor=0.3)
+    opt = layout.column(align=True)
+    opt.use_property_split = False
+    opt.prop(stg, "bind_stack_mode", text=tr("panel.bind_stack"))
+    opt.prop(stg, "auto_bind_on_generate", text=tr("panel.auto_bind"))
+    if hasattr(layout, "separator"):
+        layout.separator(factor=0.4)
+    sub = layout.row(align=True)
+    sub.scale_y = 1.3
+    sub.operator("ctrl_def.bind_actd", text=tr("op.bind_actd"),
                  icon='CONSTRAINT_BONE')
-    row = layout.row(align=True)
-    row.operator("ctrl_def.auto_collection", text=tr("op.auto_collection"),
-                 icon='GROUP_BONE')
-    row.operator("ctrl_def.character_picker", text=tr("op.character_picker"),
-                 icon='GROUP')
-    row.operator("ctrl_def.handoff_animator", text=tr("op.handoff_animator"),
-                 icon='HIDE_OFF')
-    row.operator("ctrl_def.restore_rigger", text=tr("op.restore_rigger"),
-                 icon='LOOP_BACK')
 
 
 # Ordine canonico delle categorie nel report di ctrl_def.rig_score.
@@ -373,7 +411,7 @@ class CTRLDEF_PT_panel(Panel):
     bl_idname = "CTRLDEF_PT_panel"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "DEF Ctrl"
+    bl_category = "Auto Rig Layers"
 
     def draw(self, context):
         layout = self.layout
@@ -407,5 +445,18 @@ class CTRLDEF_PT_panel(Panel):
             _draw_bone_browser(corpo, arm, stg)
         # Guida rapida in fondo (chiusa)
         _draw_guide(layout)
+
+
+class CTRLDEF_PT_constraints(Panel):
+    bl_label = tr("panel.bind_section")
+    bl_idname = "CTRLDEF_PT_constraints"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "Auto Rig Layers"
+    bl_order = 1
+
+    def draw(self, context):
+        stg = context.scene.ctrl_def_settings
+        _draw_constraints_panel(self.layout, stg)
 
 

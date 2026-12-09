@@ -4,6 +4,14 @@ All notable changes to CTRL_DEF (Auto Rig Layers) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-08
+
+### Added
+
+- Flexible source mode (`source_mode`: `PREFIX` vs `SELECTED`): generate controller chains from any selected bones without requiring a `DEF_` prefix.
+- Custom Bone Collection (`custom_collection_name`): assign generated chains to a user-specified Bone Collection (auto-created if missing) instead of hardcoding `CTRLS`.
+- Native flexible constraint binder (ACTD integration): choose constraint type (`COPY_TRANSFORMS`, `COPY_ROTATION`, `COPY_LOCATION`, `COPY_SCALE`, `DAMPED_TRACK`, `TRACK_TO`, `CHILD_OF`), evaluation space (`WORLD`, `POSE`, `LOCAL`), `influence`, and optional 1-click `auto_bind_on_generate`.
+
 ## [Unreleased]
 
 ### Fixed
