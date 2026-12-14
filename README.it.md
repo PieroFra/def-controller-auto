@@ -4,19 +4,19 @@
 
 [![Blender](https://img.shields.io/badge/Blender-4.2%20LTS%20%E2%80%94%205.2%2B-blueviolet)](https://www.blender.org)
 [![Category](https://img.shields.io/badge/Category-Rigging-orange)](https://extensions.blender.org/)
-[![Version](https://img.shields.io/badge/version-1.1.0-brightgreen)](https://github.com/PieroFra/def-controller-auto/releases)
+[![Version](https://img.shields.io/badge/version-1.1.1-brightgreen)](https://github.com/PieroFra/def-controller-auto/releases)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue)](LICENSE)
 [![Blender Extensions](https://img.shields.io/badge/Blender_Extensions-ctrl--def-orange?logo=blender)](https://extensions.blender.org/add-ons/ctrl-def/)
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/PieroFra/badge.svg)](https://hub.xerj.org/contributors/PieroFra)
 [![Downloads](https://img.shields.io/github/downloads/PieroFra/def-controller-auto/total?label=downloads)](https://github.com/PieroFra/def-controller-auto/releases)
 
-Genera in un click bone controller tracciati, colorati e dotati di **custom shape condivise** a partire dalla catena di deformazione (`DEF_`): **Auto Rig Layers** (v1.1.0). Pipeline di rigging multi-livello (`DEF -> ORG -> MCH -> CTRL` e varianti) con livelli intermedi `ORG`/`MCH` automatici e auto-nascosti, target IK allineati a `+Y` mondo con pole automatico, package modulare `ctrl_def_mods\` e sinergia 1-click con **A.C.T.D.** (Auto Copy Transforms DEF), con zero Dependency Cycle.
+Genera in un click bone controller tracciati, colorati e dotati di **custom shape condivise** a partire dalla catena di deformazione (`DEF_`): **Auto Rig Layers** (v1.1.1). Pipeline di rigging multi-livello (`DEF -> ORG -> MCH -> CTRL` e varianti) con livelli intermedi `ORG`/`MCH` automatici e auto-nascosti, target IK allineati a `+Y` mondo con pole automatico, package modulare `ctrl_def_mods\` e sinergia 1-click con **A.C.T.D.** (Auto Copy Transforms DEF), con zero Dependency Cycle.
 
 | | |
 |---|---|
 | **Compatibilità** | **Blender 4.2 LTS - 5.2+** |
 | **Categoria** | **Rigging** |
-| **Versione** | **1.1.0** |
+| **Versione** | **1.1.1** |
 | **Autore** | **Pierfrancesco Diodato** |
 | **Tipo** | Add-on (ZIP installabile o cartella) |
 | **Licenza** | GPL-3.0-or-later |
@@ -27,8 +27,8 @@ Genera in un click bone controller tracciati, colorati e dotati di **custom shap
 - **Versione Blender raccomandata:** **Blender 5.2 LTS** (testata in locale e CI) · **Minima:** **Blender 4.2 LTS** (`blender_manifest.toml`).
 
 1. **Blender Extensions (consigliata):** apri **Edit > Preferences > Get Extensions**, cerca **"DEF Controller Auto"** ([extensions.blender.org/add-ons/ctrl-def](https://extensions.blender.org/add-ons/ctrl-def/)) e clicca **Installa**.
-2. **ZIP GitHub Release (alternativa):** scarica [`ctrl_def-1.0.0.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v1.0.0/ctrl_def-1.0.0.zip) dalla [release v1.0.0](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.0.0) e installa da **Get Extensions > Install from Disk...** (o **Add-ons > Install from Disk...**).
-3. Apri **Sidebar 3D (`N`) > DEF Ctrl**, seleziona i bone `DEF_` in **Edit Mode** e clicca **Genera Controller** (`ctrl_def.generate`), poi **Vincola DEF ai CTRL (ACTD)** (`ctrl_def.bind_actd`).
+2. **ZIP GitHub Release (alternativa):** scarica [`ctrl_def-1.1.1.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v1.1.1/ctrl_def-1.1.1.zip) dalla [release v1.1.1](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.1.1) e installa da **Get Extensions > Install from Disk...** (o **Add-ons > Install from Disk...**).
+3. Apri **Sidebar 3D (`N`) > Auto Rig Layers**, seleziona i bone `DEF_` in **Edit Mode** e clicca **Genera Controller** (`ctrl_def.generate`), poi **Vincola DEF ai CTRL (ACTD)** (`ctrl_def.bind_actd`).
 
 ## Demo Breve
 
@@ -51,9 +51,9 @@ Catena di esempio (`DEF_arm.L -> DEF_forearm.L -> DEF_hand.L`) con preset *Arto 
 
 | Canale | Stato |
 |---|---|
-| **Blender Extensions** | `v1.0.0` — **Approvata e Live** su [extensions.blender.org/add-ons/ctrl-def](https://extensions.blender.org/add-ons/ctrl-def/) (Min Blender `4.2.0`) |
-| **GitHub Release** | [`v1.0.0`](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.0.0) (`ctrl_def-1.0.0.zip` + SHA256) |
-| **Validata in locale** | `v1.0.0` (HEAD `3922272`) — `72/72` controlli (`64` funzionali + `8` snapshot/diff) su Blender `5.2.0 LTS` (`VERIFY_OK`, sonda UI `56` etichette IT/EN `flagged=0`, installazione pulita & upgrade `0.6.0 -> 1.0.0` verificati) |
+| **Blender Extensions** | `v1.1.1` — aggiornamento predisposto per [extensions.blender.org/add-ons/ctrl-def](https://extensions.blender.org/add-ons/ctrl-def/) (Min Blender `4.2.0`) |
+| **GitHub Release** | [`v1.1.1`](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.1.1) (`ctrl_def-1.1.1.zip` + SHA256) |
+| **Validata in locale** | `v1.1.1` — `79/79` controlli (`71` funzionali + `8` snapshot/diff) su Blender `5.2.0 LTS` (`VERIFY_OK`, sonda UI `56` etichette IT/EN `flagged=0`) |
 
 ---
 
@@ -75,7 +75,7 @@ La `1.0` non è "altre feature": è la promessa che i rig, i preset e i `.blend`
 - Nessun rename o rimozione di proprietà, `bl_idname`, Bone Collection o chiavi di registro: i preset `0.5.x`/`0.6.x` e i `.blend` salvati restano validi.
 - Ogni rig generato dalla `0.2.0` in poi è migrabile a un click, con un report di cosa è stato spostato (`ctrl_def.rig_migrate`).
 - Ogni release passa un gate GUI a vista, oltre ai test headless.
-- I conteggi di test in `README.md` e `CHANGELOG.md` sono quelli del log, non stime: **72 test** (64 funzionali + 8 snapshot/diff), **29 operatori** nel namespace `ctrl_def.*`.
+- I conteggi di test in `README.md` e `CHANGELOG.md` sono quelli del log, non stime: **79 test** (71 funzionali + 8 snapshot/diff), **29 operatori** nel namespace `ctrl_def.*`.
 
 ### Storico: ciclo v0.6.0
 
@@ -95,7 +95,7 @@ Driver dello switch IK/FK su ogni catena (`ctrl_def.apply_ik_fk`), Snap FK → I
 ## ⚡ Quick Start (in meno di 60 secondi, 4 passaggi)
 
 1. Seleziona l'armatura, entra in **Edit Mode** (`Tab`) e seleziona i bone con prefisso `DEF_`.
-2. Apri la Sidebar (`N`) → scheda **DEF Ctrl** e scegli un preset (es. *Arto Bipede (Cubo)*) o personalizza forma/colore/scala.
+2. Apri la Sidebar (`N`) → scheda **Auto Rig Layers** e scegli un preset (es. *Arto Bipede (Cubo)*) o personalizza forma/colore/scala.
 3. Clicca **Genera Controller** (`ctrl_def.generate`): vengono creati i controller puliti (`hand.L`) in catena FK nella Bone Collection `"CTRLS"`.
 4. Clicca **Vincola DEF ai CTRL (ACTD)** (`ctrl_def.bind_actd`): i bone `DEF_` copiano istantaneamente le trasformazioni dei controller in Pose Mode senza Dependency Cycle.
 
@@ -173,16 +173,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_tests.ps1
 blender --background --factory-startup --python scripts/run_ctrl_def_tests.py
 ```
 
-I runner stampano il verdetto della suite: `VERDETTO: OK passati=<n> falliti=0 totale=<n>` (exit code 0) oppure `VERDETTO: FAIL ...` (exit code 1). Ultimo esito locale su Blender 5.2.0 LTS: `passati=72 falliti=0 totale=72` (64 funzionali + 8 snapshot/diff; vedi `tools\scripts\gate.ps1`).
+I runner stampano il verdetto della suite: `VERDETTO: OK passati=<n> falliti=0 totale=<n>` (exit code 0) oppure `VERDETTO: FAIL ...` (exit code 1). Ultimo esito locale su Blender 5.2.0 LTS: `passati=79 falliti=0 totale=79` (71 funzionali + 8 snapshot/diff; vedi `tools\scripts\gate.ps1`).
 
 ---
 
 ## 📦 Creazione dello ZIP Installabile
 
-Il pacchetto installabile per `v1.0.0` è il **package modulare**: l'entry point generato più la cartella dei moduli `ctrl_def_mods\`, senza cartella contenitrice:
+Il pacchetto installabile per `v1.1.1` è il **package modulare**: l'entry point generato più la cartella dei moduli `ctrl_def_mods\`, senza cartella contenitrice:
 
 ```
-ctrl_def-1.0.0.zip
+ctrl_def-1.1.1.zip
 ├── __init__.py              (monolite generato)
 ├── blender_manifest.toml
 ├── README.md
@@ -201,11 +201,11 @@ ctrl_def-1.0.0.zip
 
 Lo ZIP di release contiene tra i readme solo la versione inglese `README.md` (quella italiana vive nel repository); ogni archivio è accompagnato dal relativo file `.sha256` in `dist\`.
 
-**In alternativa:** scarica direttamente [`ctrl_def-1.0.0.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v1.0.0/ctrl_def-1.0.0.zip) (con file `.sha256` di verifica) dalla [release v1.0.0](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.0.0). L'installazione da **Blender Extensions** resta la via consigliata.
+**In alternativa:** scarica direttamente [`ctrl_def-1.1.1.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v1.1.1/ctrl_def-1.1.1.zip) (con file `.sha256` di verifica) dalla [release v1.1.1](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.1.1). L'installazione da **Blender Extensions** resta la via consigliata.
 
 **Pagina ufficiale su Blender Extensions:** <https://extensions.blender.org/add-ons/ctrl-def/>. L'estensione è approvata e installabile direttamente da Blender 4.2+: *Modifica > Preferenze > Ottieni estensioni*, cerca **"DEF Controller Auto"** e clicca *Installa*.
 
-**Installazione in Blender:** *Modifica > Preferenze > Componenti aggiuntivi > Installa da disco...*, seleziona lo ZIP (o la cartella estratta), attiva **DEF Controller Auto** e trova il pannello nella **Sidebar 3D (tasto `N`) → scheda "DEF Ctrl"**.
+**Installazione in Blender:** *Modifica > Preferenze > Componenti aggiuntivi > Installa da disco...*, seleziona lo ZIP (o la cartella estratta), attiva **DEF Controller Auto** e trova il pannello nella **Sidebar 3D (tasto `N`) → scheda "Auto Rig Layers"**.
 
 ---
 
@@ -266,7 +266,7 @@ Tutti i 29 id operazione vivono nel namespace `ctrl_def.*` e sono raggiungibili 
 - **Bake multi-catena**: `ctrl_def.bake_ik_to_fk` cuoce tutte le catene selezionate in un colpo; snap e bake rispettano la selezione in Pose Mode.
 - **IT/EN dinamico** su `ik_pole_source`, `ik_target_space` e `bone_layer_filter` (prima congelate all'import).
 - **Gate GUI nella checklist di release**: ogni release passa un gate scriptato in una finestra Blender reale.
-- 72 test verdi (64 funzionali + 8 snapshot/diff).
+- 79 test verdi (71 funzionali + 8 snapshot/diff).
 
 ### `v0.4.0`: Catena IK, Space Switching, Snap e Bake IK-FK
 - **Catena IK**: `ik_chain_length` (1-8) sulla catena di controller selezionata.
@@ -327,3 +327,7 @@ CTRL_DEF è totalmente standalone (zero dipendenze), ma si unifica automaticamen
 - **[A.C.T.D.](https://github.com/PieroFra/auto-copy-transforms-def) (Auto Copy Transforms DEF)** - riusa le ossa come sorgenti di trasformazioni non distruttive con constraint auto-prefissati.
 
 Quale passaggio del tuo workflow di rigging ti rallenta ancora? Apri una issue con il passaggio che vuoi automatizzare.
+
+## Feedback e Recensioni
+
+Se **Auto Rig Layers** ti è utile nel workflow, considera di lasciare una valutazione o una recensione sulla sua [pagina Blender Extensions](https://extensions.blender.org/add-ons/ctrl-def/) (scheda *Feedback*), oppure apri una [issue su GitHub](https://github.com/PieroFra/def-controller-auto/issues) per bug, domande o richieste di funzionalità. Il feedback va direttamente nella triage della roadmap.

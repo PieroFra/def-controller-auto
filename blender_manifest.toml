@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 
 id = "ctrl_def"
-version = "1.1.0"
+version = "1.1.1"
 name = "Auto Rig Layers (DEF / MCH / ORG / CTRL)"
-tagline = "Multi-layer rig pipeline (DEF/MCH/ORG/CTRL) and World +Y IK"
+tagline = "Multi-layer FK/IK rig builder (DEF/MCH/ORG/CTRL) for skeletons"
 maintainer = "Pierfrancesco Diodato"
 type = "add-on"
 
@@ -22,24 +22,47 @@ tags = [
 ]
 
 description = """
-Genera automaticamente controller a partire da bone con prefisso DEF_.
+Auto Rig Layers builds clean, tracked controller chains on top of any
+skeleton and drives the deform bones through native, cycle-free constraints.
 
-Caratteristiche:
-- Naming pulito di default senza prefisso (DEF_hand.L -> hand.L, standard
-  Blender/Rigify) o con prefisso personalizzabile (es. CTRL_).
-- Creazione bone controller in Edit Mode con orientamento e roll identici.
-- Gerarchia di default 'Catena CTRL (FK)': ricrea l'albero FK tra i controller
-  con use_deform = False e zero Dependency Cycle con A.C.T.D.
-- Pulsante 1-click 'Vincola DEF ai CTRL (ACTD)' (ctrl_def.bind_actd): configura
-  ed esegue automaticamente A.C.T.D. se presente, altrimenti applica constraint
-  COPY_TRANSFORMS nativi dal registro proprietario.
-- Assegnazione automatica di custom shape geometriche (Cerchio, Cubo, Sfera, Freccia, Croce).
-- Supporto a colori palette tema Blender (Rosso, Verde, Blu).
-- Raggruppamento automatico nella Bone Collection 'CTRL'.
-- Scelta della gerarchia di parentela (Catena CTRL FK, Bone genitore, Root,
-  Nessuno, DEF stesso).
-- Mirroring automatico delle coppie simmetriche (.L / .R).
-- Tracciamento nel registro JSON sull'armatura e rimozione pulita in un click.
-- Preset veloci integrati (Default, Arto Bipede, Root Controller, Faccia).
-- Piena sinergia con Auto Copy Transforms DEF (A.C.T.D.).
+Features:
+- Flexible source mode (PREFIX or SELECTED): build controller chains from
+  DEF_ bones or from any selected bones (Mixamo, Unreal, Rigify, custom rigs).
+- Multi-layer pipelines (DEF -> CTRL, DEF -> MCH -> CTRL,
+  DEF -> ORG -> MCH -> CTRL, MCH -> ORG, ORG -> CTRL, CUSTOM) with
+  auto-locked, auto-hidden intermediate layers and custom Bone Collection
+  assignment.
+- Flexible native constraint binder: 7 constraint types (Copy Transforms,
+  Copy Rotation, Copy Location, Copy Scale, Damped Track, Track To,
+  Child Of) with configurable space, influence and optional auto-bind,
+  plus optional 1-click synergy with A.C.T.D. (Auto Copy Transforms DEF).
+- World +Y aligned IK chains with automatic pole target, IK/FK switch,
+  snap in both directions and multi-chain bake.
+- Diagnostics and maintenance: rig_check, rig_migrate, rig_score,
+  naming_doctor, cross-rig remap, pose library, JSON/CSV export and clean
+  1-click removal via the armature JSON registry.
+- Zero external dependencies (Python stdlib + bpy), Blender 4.2 LTS to
+  5.2+, bilingual IT/EN runtime UI.
 """
+
+[build]
+# Solo runtime: esclude tutto cio' che non serve all'installazione.
+paths_exclude_pattern = [
+  "__pycache__/",
+  "/.git/",
+  "/.github/",
+  "/.gitignore",
+  "/.goosehints",
+  "/.opencode/",
+  "/opencode.json",
+  "/_esperimenti/",
+  "/tests/",
+  "/docs/",
+  "/dist/",
+  "/tools/",
+  "/scripts/",
+  "/ci-logs/",
+  "/*.blend",
+  "/*.blend1",
+  "/*.md",
+]

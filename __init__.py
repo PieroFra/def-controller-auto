@@ -2,7 +2,7 @@
 bl_info = {
     "name": "Auto Rig Layers (DEF / MCH / ORG / CTRL)",
     "author": "Pierfrancesco Diodato",
-    "version": (1, 1, 0),
+    "version": (1, 1, 1),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar > Auto Rig Layers",
     "description": "Multi-layer rig pipeline (DEF, ORG, MCH, CTRL), World +Y IK, and Bone Widget integration",

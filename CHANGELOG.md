@@ -4,15 +4,7 @@ All notable changes to CTRL_DEF (Auto Rig Layers) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.1.0] - 2026-12-08
-
-### Added
-
-- Flexible source mode (`source_mode`: `PREFIX` vs `SELECTED`): generate controller chains from any selected bones without requiring a `DEF_` prefix.
-- Custom Bone Collection (`custom_collection_name`): assign generated chains to a user-specified Bone Collection (auto-created if missing) instead of hardcoding `CTRLS`.
-- Native flexible constraint binder (ACTD integration): choose constraint type (`COPY_TRANSFORMS`, `COPY_ROTATION`, `COPY_LOCATION`, `COPY_SCALE`, `DAMPED_TRACK`, `TRACK_TO`, `CHILD_OF`), evaluation space (`WORLD`, `POSE`, `LOCAL`), `influence`, and optional 1-click `auto_bind_on_generate`.
-
-## [Unreleased]
+## [1.1.1] - 2026-12-14
 
 ### Fixed
 
@@ -27,8 +19,16 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 ### Tests
 
 - Added `test_bug_hunt_ui_and_driver_fixes`, `test_realistic_biped_deformed_mesh_all_29_ops`, and `test_real_assets_rig_sintetici_and_audit_rig` in `tests/test_ctrl_def.py`.
-- Local suite total: 72 checks passed, 0 failed (64 functional + 8 snapshot/diff; `ExpectedTotal = 72`).
+- Local suite total: 79 checks passed, 0 failed (71 functional + 8 snapshot/diff; `ExpectedTotal = 79`).
 - Blender 5.2.0 LTS UI probe (`flagged=0`, 56 labels IT/EN) and GUI gate passed (`17/17` steps plus unregister/register lifecycle, logged in `docs/GUI_GATE_REPORT.md`).
+
+## [1.1.0] - 2026-12-08
+
+### Added
+
+- Flexible source mode (`source_mode`: `PREFIX` vs `SELECTED`): generate controller chains from any selected bones without requiring a `DEF_` prefix.
+- Custom Bone Collection (`custom_collection_name`): assign generated chains to a user-specified Bone Collection (auto-created if missing) instead of hardcoding `CTRLS`.
+- Native flexible constraint binder (ACTD integration): choose constraint type (`COPY_TRANSFORMS`, `COPY_ROTATION`, `COPY_LOCATION`, `COPY_SCALE`, `DAMPED_TRACK`, `TRACK_TO`, `CHILD_OF`), evaluation space (`WORLD`, `POSE`, `LOCAL`), `influence`, and optional 1-click `auto_bind_on_generate`.
 
 ## [1.0.0] - 2026-12-04
 
