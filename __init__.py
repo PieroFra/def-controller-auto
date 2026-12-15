@@ -2,10 +2,10 @@
 bl_info = {
     "name": "Auto Rig Layers (DEF / MCH / ORG / CTRL)",
     "author": "Pierfrancesco Diodato",
-    "version": (1, 1, 1),
+    "version": (1, 2, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar > Auto Rig Layers",
-    "description": "Multi-layer rig pipeline (DEF, ORG, MCH, CTRL), World +Y IK, and Bone Widget integration",
+    "description": "Multi-layer rig pipeline (DEF/ORG/MCH/CTRL), built-in custom shapes, BoneColor, 1-click Mixamo/UE/Rigify templates, World +Y IK",
     "category": "Rigging",
 }
 
@@ -21,8 +21,9 @@ if __package__:
         _mark_generated_batch, _prune_registry, _read_registry,
         _write_registry)
     from .ctrl_def_mods.ctrl_def_shapes import (
-        _bonewidget_available, _bonewidget_create, _is_def_bone, _mirror_name,
-        _side_of)
+        _apply_bone_color, _bonewidget_available, _bonewidget_create,
+        _builtin_create_widgets, _builtin_shape_object, _is_def_bone,
+        _mirror_name, _side_of)
     from .ctrl_def_mods.ctrl_def_properties import (
         _ITEMS_CACHE, CTRLDEF_PG_settings, _items_bone_layer_filter,
         _items_ik_pole_source, _items_ik_target_space, _items_parent,
@@ -34,7 +35,8 @@ if __package__:
     from .ctrl_def_mods.ctrl_def_operators import (
         _PRESETS, _SETTINGS_DEFAULTS, _SETTINGS_KEYS, CTRLDEF_OT_add_ik,
         CTRLDEF_OT_apply_preset,
-        CTRLDEF_OT_auto_collection, CTRLDEF_OT_bind_actd,
+        CTRLDEF_OT_auto_collection, CTRLDEF_OT_auto_rig_template,
+        CTRLDEF_OT_bind_actd,
         CTRLDEF_OT_create_widget,
         CTRLDEF_OT_diagnose, CTRLDEF_OT_export_csv, CTRLDEF_OT_export_json,
         CTRLDEF_OT_handoff_animator,

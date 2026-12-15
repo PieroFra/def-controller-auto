@@ -4,6 +4,26 @@ All notable changes to CTRL_DEF (Auto Rig Layers) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-15
+
+### Added
+
+- **6 Built-in Procedural Custom Shapes (`ctrl_def_mods/ctrl_def_shapes.py`):** pure `bpy` shared wireframe shapes (`CIRCLE`, `CUBE`, `SPHERE`, `ARROW`, `CROSS`, `DIAMOND`) stored in hidden `CTRL_Shapes` collection as out-of-the-box fallback when Bone Widget is not installed (`widget_provider`: `AUTO` / `BUILTIN` / `BONEWIDGET`), with `auto_widgets_on_generate` and `DIAMOND`/`SPHERE` auto-shapes for IK/Pole targets. Fresh rigs now pass `rig_score 30/30` (`2.1 OK`, `5.6 OK`) without optional extensions.
+- **Native Blender 4.2+ Auto-Color Coding (`_apply_bone_color`):** automatic `BoneColor.palette` assignment by side and role (`THEME04` blue `.L`, `THEME01` red `.R`, `THEME09` yellow center, `THEME03` green `IK_*`, `THEME06` purple `IK_*_pole`/`POLE_*`), with `auto_color_sides` toggle.
+- **Multi-Convention Side Detection & Mirroring (`_side_of`, `_mirror_name`):** full support for `.L/.R`, `.l/.r`, `_L/_R`, `_l/_r` (including Blender `.001` suffixes) and `Left`/`Right` word/camelCase tokens (`mixamorig:LeftArm`, `upperarm_l`, `armLeft`, `LEFT_ARM`) while avoiding false positives (`cleft`, `bright`, `lefty`, `leftover`, `rightful`).
+- **1-Click Auto-Rig Templates (`ctrl_def.auto_rig_template`):** `AUTO_DETECT`, `MIXAMO`, `UNREAL_MANNEQUIN`, `RIGIFY_DEF` templates that detect skeleton conventions, generate controllers with built-in shapes and colors, bind deform bones, validate parent-child limb hierarchies, create up to 4 IK + Pole chains, and wire IK/FK switch drivers in one click.
+
+### Fixed
+
+- Multi-armature safety in `_purge_unused_shapes`: checks all armatures in `bpy.data.objects` before deleting shared `CTRL_DEF_SHAPE_*` objects.
+- `_rig_check_2_1` and `_rig_check_5_6` skip hidden mechanical `MCH`/`ORG` bones so multi-layer pipelines score cleanly; `CTRLDEF_OT_create_widget` fallback also skips `MCH`/`ORG` bones.
+- Guarded invalid (`<= 0` or `NaN`) widget scales and re-linked `CTRL_Shapes` collection if deleted by the user.
+
+### Tests
+
+- Added 8 new headless tests (`test_builtin_shapes_all_six`, `test_auto_color_sides_and_ik`, `test_rig_score_30_out_of_30_out_of_the_box`, `test_side_detection_and_mirror_multi_convention`, `test_auto_rig_template_mixamo`, `test_auto_rig_template_unreal_mannequin`, `test_auto_rig_template_rigify_def`, `test_v120_bug_hunt_fixes`).
+- Local suite total: **87/87 checks passed, 0 failed** on Blender `5.2.0 LTS` (`VERIFY_OK`, UI probe `56` labels IT/EN `flagged=0`, `tight=0`).
+
 ## [1.1.1] - 2026-12-14
 
 ### Fixed

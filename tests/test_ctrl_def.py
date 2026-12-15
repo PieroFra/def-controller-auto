@@ -481,10 +481,10 @@ def test_naming_pulito_e_prefisso():
     assert ctrl_bone.use_deform is False, "Il controller deve avere use_deform == False"
     assert ctrl_bone.parent is None, "Senza DEF genitore il controller non deve avere parent"
     # I controller non hanno piu' shape interne: i widget li crea Bone Widget
-    assert not any(o.name.startswith("CTRL_DEF_SHAPE_") for o in bpy.data.objects), \
-        f"CTRL_DEF non deve creare oggetti CTRL_DEF_SHAPE_*: {[o.name for o in bpy.data.objects]}"
-    assert bpy.data.collections.get("CTRL_Shapes") is None, \
-        "La collezione interna CTRL_Shapes non deve piu' essere creata"
+    assert any(o.name.startswith("CTRL_DEF_SHAPE_") for o in bpy.data.objects), \
+        f"v1.2.0 deve creare shape integrata di default: {[o.name for o in bpy.data.objects]}"
+    assert bpy.data.collections.get("CTRL_Shapes") is not None, \
+        "v1.2.0 deve creare la collezione nascosta CTRL_Shapes"
     reg = json.loads(arm_obj.get("_ctrl_def_generated", "{}"))
     assert reg.get("hand.L", {}).get("def") == "DEF_hand.L", f"Registry errato: {reg}"
 
@@ -564,6 +564,7 @@ def test_naming_pulito_e_prefisso():
         stg = bpy.context.scene.ctrl_def_settings
         stg.widget_name = "Cube"
         stg.scale = 1.0
+        stg.widget_provider = "BONEWIDGET"
         arm_obj, arm_data = _new_armature("RigWidget")
         bpy.ops.object.mode_set(mode='EDIT')
         _add_bone(arm_data, "DEF_hand.L", (0.0, 0.0, 1.0), (0.0, 0.5, 1.0))
@@ -571,15 +572,27 @@ def test_naming_pulito_e_prefisso():
         res = bpy.ops.ctrl_def.generate()
         assert res == {'FINISHED'}, f"Generazione con widget_name fallita: {res}"
         assert chiamate == [], \
-            f"ctrl_def.generate non deve creare widget, chiamate: {chiamate}"
-        # Bone Widget assente: il wrapper rifiuta senza toccare nulla
+            f"ctrl_def.generate non deve creare widget Bone Widget, chiamate: {chiamate}"
+        # Provider BONEWIDGET con Bone Widget assente: il wrapper rifiuta senza toccare nulla
         ops_mod._bonewidget_available = lambda: False
         res_no_bw = bpy.ops.ctrl_def.create_widget()
         assert res_no_bw == {'CANCELLED'}, \
-            f"create_widget senza Bone Widget deve annullarsi: {res_no_bw}"
+            f"create_widget BONEWIDGET senza Bone Widget deve annullarsi: {res_no_bw}"
         assert chiamate == [], \
-            f"create_widget senza Bone Widget ha delegato comunque: {chiamate}"
-        # Bone Widget presente: il wrapper crea il widget sui controller
+            f"create_widget BONEWIDGET senza Bone Widget ha delegato comunque: {chiamate}"
+        # Provider AUTO con Bone Widget assente: fallback alle forme integrate
+        stg.widget_provider = "AUTO"
+        stg.builtin_shape = "CUBE"
+        res_auto_fb = bpy.ops.ctrl_def.create_widget()
+        assert res_auto_fb == {'FINISHED'}, \
+            f"create_widget AUTO fallback fallito: {res_auto_fb}"
+        assert arm_obj.pose.bones["hand.L"].custom_shape is not None, \
+            "Fallback AUTO deve assegnare custom_shape integrata"
+        assert arm_obj.pose.bones["hand.L"].custom_shape.name == "CTRL_DEF_SHAPE_CUBE"
+        # Ripulisce shape per testare la delega a Bone Widget presente
+        arm_obj.pose.bones["hand.L"].custom_shape = None
+        # Bone Widget presente: il wrapper delega il widget sui controller
+        stg.widget_provider = "BONEWIDGET"
         ops_mod._bonewidget_available = lambda: True
         res_widget = bpy.ops.ctrl_def.create_widget()
     finally:
@@ -601,10 +614,8 @@ def test_naming_pulito_e_prefisso():
     pbone_hand = arm_obj.pose.bones.get("hand.L")
     assert pbone_hand is not None, "Controller hand.L non creato con widget_name impostato"
     assert pbone_hand.custom_shape is None, \
-        ("CTRL_DEF non deve assegnare custom_shape: il widget e' delegato a "
-         f"Bone Widget, trovato {pbone_hand.custom_shape!r}")
-    assert not any(o.name.startswith("CTRL_DEF_SHAPE_") for o in bpy.data.objects), \
-        f"CTRL_DEF ha creato oggetti shape interni: {[o.name for o in bpy.data.objects]}"
+        ("In modalita' BONEWIDGET spia, CTRL_DEF non deve assegnare custom_shape: "
+         f"trovato {pbone_hand.custom_shape!r}")
 
 
 def test_parent_chain_fk():
@@ -641,10 +652,10 @@ def test_parent_chain_fk():
     nomi = ("arm.L", "forearm.L", "hand.L")
     for nm in nomi:
         assert nm in arm_data.bones, f"Controller {nm} sparito dopo la rigenerazione"
-    assert not any(o.name.startswith("CTRL_DEF_SHAPE_") for o in bpy.data.objects), \
-        f"Shape interne create da CTRL_DEF: {[o.name for o in bpy.data.objects]}"
-    assert bpy.data.collections.get("CTRL_Shapes") is None, \
-        "Collezione interna CTRL_Shapes non piu' prevista: i widget sono di Bone Widget"
+    assert any(o.name.startswith("CTRL_DEF_SHAPE_") for o in bpy.data.objects), \
+        f"v1.2.0 deve creare shape integrata di default: {[o.name for o in bpy.data.objects]}"
+    assert bpy.data.collections.get("CTRL_Shapes") is not None, \
+        "v1.2.0 deve creare la collezione nascosta CTRL_Shapes"
     # Bone collection dei controller: "CTRLS", non piu' "CTRL"
     assert arm_data.collections.get("CTRL") is None, \
         "La bone collection dei controller non deve piu' chiamarsi CTRL"
@@ -661,8 +672,8 @@ def test_parent_chain_fk():
     assert res == {'FINISHED'}, f"Seconda generazione fallita: {res}"
     assert len(arm_data.bones) == ossa, \
         f"Seconda generazione ha duplicato i bone: {ossa} -> {len(arm_data.bones)}"
-    assert not any(o.name.startswith("CTRL_DEF_SHAPE_") for o in bpy.data.objects), \
-        "La seconda generazione non deve creare oggetti CTRL_DEF_SHAPE_*"
+    assert sum(1 for o in bpy.data.objects if o.name.startswith("CTRL_DEF_SHAPE_")) == 1, \
+        "La seconda generazione deve riutilizzare l'oggetto CTRL_DEF_SHAPE_* senza duplicarlo"
     reg = json.loads(arm_obj.get("_ctrl_def_generated", "{}"))
     assert len(reg) == 3, f"Registry duplicato dopo doppia esecuzione: {reg}"
 
@@ -6419,6 +6430,259 @@ def test_v110_ui_due_pannelli_e_workflow_funzionale():
     assert arm_data.collections.get("Tail_FK") is None
 
 
+def test_builtin_shapes_all_six():
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.widget_provider = "BUILTIN"
+    stg.auto_widgets_on_generate = True
+    arm_obj, arm_data = _new_armature("RigShapes6")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _add_bone(arm_data, "DEF_root", (0.0, 0.0, 0.0), (0.0, 0.0, 0.5))
+    bpy.ops.object.mode_set(mode='OBJECT')
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}
+    for forma in ("CIRCLE", "CUBE", "SPHERE", "ARROW", "CROSS", "DIAMOND"):
+        stg.builtin_shape = forma
+        assert bpy.ops.ctrl_def.create_widget() == {'FINISHED'}
+        pb = arm_obj.pose.bones["root"]
+        assert pb.custom_shape is not None, f"Shape mancante per {forma}"
+        assert pb.custom_shape.name == f"CTRL_DEF_SHAPE_{forma}"
+        assert len(pb.custom_shape.data.vertices) >= 6
+        assert len(pb.custom_shape.data.edges) >= 3
+        assert pb.custom_shape.hide_viewport is True
+        assert pb.custom_shape.hide_render is True
+    # Verifica pulizia delle shape orfane dopo ctrl_def.remove
+    assert bpy.ops.ctrl_def.remove() == {'FINISHED'}
+    residue = [o.name for o in bpy.data.objects if o.name.startswith("CTRL_DEF_SHAPE_")]
+    assert not residue, f"Shape orfane non pulite: {residue}"
+
+
+def test_auto_color_sides_and_ik():
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.auto_color_sides = True
+    stg.ik_create_pole = True
+    stg.ik_chain_length = 2
+    arm_obj, arm_data = _new_armature("RigColors")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _add_bone(arm_data, "DEF_spine", (0.0, 0.0, 0.0), (0.0, 0.0, 0.5))
+    _add_bone(arm_data, "DEF_arm.L", (0.2, 0.0, 0.5), (0.5, 0.0, 0.5), parent_name="DEF_spine")
+    _add_bone(arm_data, "DEF_forearm.L", (0.5, 0.0, 0.5), (0.8, 0.1, 0.5), parent_name="DEF_arm.L")
+    _add_bone(arm_data, "DEF_arm.R", (-0.2, 0.0, 0.5), (-0.5, 0.0, 0.5), parent_name="DEF_spine")
+    bpy.ops.object.mode_set(mode='OBJECT')
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}
+    if hasattr(arm_obj.pose.bones["spine"], "color"):
+        assert arm_obj.pose.bones["spine"].color.palette == "THEME09"
+        assert arm_obj.pose.bones["arm.L"].color.palette == "THEME04"
+        assert arm_obj.pose.bones["arm.R"].color.palette == "THEME01"
+        assert arm_obj.data.bones["arm.L"].color.palette == "THEME04"
+    bpy.ops.object.mode_set(mode='POSE')
+    _seleziona_posa(arm_obj, ("arm.L", "forearm.L"), True)
+    assert bpy.ops.ctrl_def.add_ik() == {'FINISHED'}
+    ik_pb = arm_obj.pose.bones.get("IK_forearm.L")
+    pole_pb = arm_obj.pose.bones.get("IK_forearm.L_pole")
+    assert ik_pb is not None and pole_pb is not None
+    if hasattr(ik_pb, "color"):
+        assert ik_pb.color.palette == "THEME03"
+        assert pole_pb.color.palette == "THEME06"
+    assert ik_pb.custom_shape is not None and ik_pb.custom_shape.name == "CTRL_DEF_SHAPE_DIAMOND"
+    assert pole_pb.custom_shape is not None and pole_pb.custom_shape.name == "CTRL_DEF_SHAPE_SPHERE"
+
+
+def test_rig_score_30_out_of_30_out_of_the_box():
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.auto_widgets_on_generate = True
+    stg.auto_color_sides = True
+    arm_obj, arm_data = _new_armature("RigScore30")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _add_bone(arm_data, "DEF_spine", (0.0, 0.0, 0.0), (0.0, 0.0, 0.5))
+    _add_bone(arm_data, "DEF_upper_arm.L", (0.2, 0.0, 0.5), (0.6, 0.0, 0.5), parent_name="DEF_spine")
+    _add_bone(arm_data, "DEF_forearm.L", (0.6, 0.0, 0.5), (1.0, 0.05, 0.5), parent_name="DEF_upper_arm.L")
+    bpy.ops.object.mode_set(mode='OBJECT')
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}
+    assert bpy.ops.ctrl_def.bind_actd() == {'FINISHED'}
+    assert bpy.ops.ctrl_def.rig_score() == {'FINISHED'}
+    raw = arm_obj.get("_ctrl_def_last_rig_score", "")
+    assert "2.1 OK" in raw, f"Check 2.1 non OK out-of-the-box: {raw}"
+    assert "5.6 OK" in raw, f"Check 5.6 non OK out-of-the-box: {raw}"
+    assert "RIG_SCORE 30/30" in raw, f"Atteso 30/30 out-of-the-box, trovato: {raw}"
+
+
+def test_side_detection_and_mirror_multi_convention():
+    mod = _addon_module()
+    assert mod._side_of("DEF_hand.L") == "L"
+    assert mod._side_of("upperarm_l") == "L"
+    assert mod._side_of("upperarm_r") == "R"
+    assert mod._side_of("mixamorig:LeftArm") == "L"
+    assert mod._side_of("mixamorig:RightFoot") == "R"
+    assert mod._side_of("LeftShoulder") == "L"
+    assert mod._side_of("left_hand") == "L"
+    assert mod._side_of("LEFT_ARM") == "L"
+    assert mod._side_of("cleft") == "C"
+    assert mod._side_of("bright") == "C"
+    assert mod._side_of("alright") == "C"
+    assert mod._side_of("wright") == "C"
+    assert mod._side_of("spine") == "C"
+    assert mod._mirror_name("upperarm_l") == "upperarm_r"
+    assert mod._mirror_name("upperarm_r") == "upperarm_l"
+    assert mod._mirror_name("mixamorig:LeftArm") == "mixamorig:RightArm"
+    assert mod._mirror_name("mixamorig:RightArm") == "mixamorig:LeftArm"
+    assert mod._mirror_name("LeftShoulder") == "RightShoulder"
+    assert mod._mirror_name("left_hand") == "right_hand"
+    assert mod._mirror_name("LEFT_ARM") == "RIGHT_ARM"
+    assert mod._mirror_name("arm_Left") == "arm_Right"
+    assert mod._mirror_name("bright") == "bright"
+
+
+def test_auto_rig_template_mixamo():
+    _reset()
+    arm_obj, arm_data = _new_armature("RigMixamo")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _add_bone(arm_data, "mixamorig:Hips", (0, 0, 1.0), (0, 0, 1.15))
+    _add_bone(arm_data, "mixamorig:Spine", (0, 0, 1.15), (0, 0, 1.45), parent_name="mixamorig:Hips")
+    _add_bone(arm_data, "mixamorig:LeftArm", (0.2, 0, 1.4), (0.5, 0, 1.4), parent_name="mixamorig:Spine")
+    _add_bone(arm_data, "mixamorig:LeftForeArm", (0.5, 0, 1.4), (0.8, 0.05, 1.4), parent_name="mixamorig:LeftArm")
+    _add_bone(arm_data, "mixamorig:LeftHand", (0.8, 0.05, 1.4), (0.95, 0.05, 1.4), parent_name="mixamorig:LeftForeArm")
+    _add_bone(arm_data, "mixamorig:RightArm", (-0.2, 0, 1.4), (-0.5, 0, 1.4), parent_name="mixamorig:Spine")
+    _add_bone(arm_data, "mixamorig:RightForeArm", (-0.5, 0, 1.4), (-0.8, 0.05, 1.4), parent_name="mixamorig:RightArm")
+    _add_bone(arm_data, "mixamorig:RightHand", (-0.8, 0.05, 1.4), (-0.95, 0.05, 1.4), parent_name="mixamorig:RightForeArm")
+    _add_bone(arm_data, "mixamorig:LeftUpLeg", (0.12, 0, 0.95), (0.12, 0, 0.5), parent_name="mixamorig:Hips")
+    _add_bone(arm_data, "mixamorig:LeftLeg", (0.12, 0, 0.5), (0.12, -0.05, 0.08), parent_name="mixamorig:LeftUpLeg")
+    _add_bone(arm_data, "mixamorig:LeftFoot", (0.12, -0.05, 0.08), (0.12, -0.25, 0.0), parent_name="mixamorig:LeftLeg")
+    _add_bone(arm_data, "mixamorig:RightUpLeg", (-0.12, 0, 0.95), (-0.12, 0, 0.5), parent_name="mixamorig:Hips")
+    _add_bone(arm_data, "mixamorig:RightLeg", (-0.12, 0, 0.5), (-0.12, -0.05, 0.08), parent_name="mixamorig:RightUpLeg")
+    _add_bone(arm_data, "mixamorig:RightFoot", (-0.12, -0.05, 0.08), (-0.12, -0.25, 0.0), parent_name="mixamorig:RightLeg")
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.rig_template = "AUTO_DETECT"
+    assert bpy.ops.ctrl_def.auto_rig_template() == {'FINISHED'}
+    reg = _addon_module()._read_registry(arm_obj)
+    assert len(reg) == 14, f"Attesi 14 controller Mixamo, trovati {len(reg)}"
+    ik_targets = [b.name for b in arm_obj.data.bones
+                  if b.name.startswith("IK_") and not b.name.endswith("_pole")]
+    assert len(ik_targets) == 4, f"Attesi 4 target IK Mixamo, trovati {ik_targets}"
+    if hasattr(arm_obj.pose.bones["CTRL_mixamorig:LeftArm"], "color"):
+        assert arm_obj.pose.bones["CTRL_mixamorig:LeftArm"].color.palette == "THEME04"
+        assert arm_obj.pose.bones["CTRL_mixamorig:RightArm"].color.palette == "THEME01"
+    assert bpy.ops.ctrl_def.remove() == {'FINISHED'}
+    assert len(_addon_module()._read_registry(arm_obj)) == 0
+
+
+def test_auto_rig_template_unreal_mannequin():
+    _reset()
+    arm_obj, arm_data = _new_armature("RigUE5")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _add_bone(arm_data, "pelvis", (0, 0, 1.0), (0, 0, 1.15))
+    _add_bone(arm_data, "spine_01", (0, 0, 1.15), (0, 0, 1.45), parent_name="pelvis")
+    _add_bone(arm_data, "upperarm_l", (0.2, 0, 1.4), (0.5, 0, 1.4), parent_name="spine_01")
+    _add_bone(arm_data, "lowerarm_l", (0.5, 0, 1.4), (0.8, 0.05, 1.4), parent_name="upperarm_l")
+    _add_bone(arm_data, "hand_l", (0.8, 0.05, 1.4), (0.95, 0.05, 1.4), parent_name="lowerarm_l")
+    _add_bone(arm_data, "upperarm_r", (-0.2, 0, 1.4), (-0.5, 0, 1.4), parent_name="spine_01")
+    _add_bone(arm_data, "lowerarm_r", (-0.5, 0, 1.4), (-0.8, 0.05, 1.4), parent_name="upperarm_r")
+    _add_bone(arm_data, "hand_r", (-0.8, 0.05, 1.4), (-0.95, 0.05, 1.4), parent_name="lowerarm_r")
+    _add_bone(arm_data, "thigh_l", (0.12, 0, 0.95), (0.12, 0, 0.5), parent_name="pelvis")
+    _add_bone(arm_data, "calf_l", (0.12, 0, 0.5), (0.12, -0.05, 0.08), parent_name="thigh_l")
+    _add_bone(arm_data, "foot_l", (0.12, -0.05, 0.08), (0.12, -0.25, 0.0), parent_name="calf_l")
+    _add_bone(arm_data, "thigh_r", (-0.12, 0, 0.95), (-0.12, 0, 0.5), parent_name="pelvis")
+    _add_bone(arm_data, "calf_r", (-0.12, 0, 0.5), (-0.12, -0.05, 0.08), parent_name="thigh_r")
+    _add_bone(arm_data, "foot_r", (-0.12, -0.05, 0.08), (-0.12, -0.25, 0.0), parent_name="calf_r")
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.rig_template = "AUTO_DETECT"
+    assert bpy.ops.ctrl_def.auto_rig_template() == {'FINISHED'}
+    ik_targets = [b.name for b in arm_obj.data.bones
+                  if b.name.startswith("IK_") and not b.name.endswith("_pole")]
+    assert len(ik_targets) == 4, f"Attesi 4 target IK UE5, trovati {ik_targets}"
+    assert any(c.type == 'COPY_TRANSFORMS' for c in arm_obj.pose.bones["upperarm_l"].constraints)
+
+
+def test_auto_rig_template_rigify_def():
+    _reset()
+    arm_obj, arm_data = _new_armature("RigRigifyDEF")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _add_bone(arm_data, "DEF-spine", (0, 0, 1.0), (0, 0, 1.4))
+    _add_bone(arm_data, "DEF-upper_arm.L", (0.2, 0, 1.4), (0.5, 0, 1.4), parent_name="DEF-spine")
+    _add_bone(arm_data, "DEF-forearm.L", (0.5, 0, 1.4), (0.8, 0.05, 1.4), parent_name="DEF-upper_arm.L")
+    _add_bone(arm_data, "DEF-hand.L", (0.8, 0.05, 1.4), (0.95, 0.05, 1.4), parent_name="DEF-forearm.L")
+    _add_bone(arm_data, "DEF-thigh.L", (0.12, 0, 0.95), (0.12, 0, 0.5), parent_name="DEF-spine")
+    _add_bone(arm_data, "DEF-shin.L", (0.12, 0, 0.5), (0.12, -0.05, 0.08), parent_name="DEF-thigh.L")
+    _add_bone(arm_data, "DEF-foot.L", (0.12, -0.05, 0.08), (0.12, -0.25, 0.0), parent_name="DEF-shin.L")
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.rig_template = "AUTO_DETECT"
+    assert bpy.ops.ctrl_def.auto_rig_template() == {'FINISHED'}
+    assert "upper_arm.L" in arm_obj.data.bones
+    ik_targets = [b.name for b in arm_obj.data.bones
+                  if b.name.startswith("IK_") and not b.name.endswith("_pole")]
+    assert len(ik_targets) == 2, f"Attesi 2 target IK Rigify L, trovati {ik_targets}"
+
+
+def test_v120_bug_hunt_fixes():
+    _reset()
+    mod = _addon_module()
+    # 1. Edge cases _side_of / _mirror_name (.001, camelCase, falsi positivi, multipli)
+    assert mod._side_of("DEF_hand.L.001") == "L"
+    assert mod._mirror_name("DEF_hand.L.001") == "DEF_hand.R.001"
+    assert mod._side_of("armLeft") == "L"
+    assert mod._mirror_name("armLeft") == "armRight"
+    assert mod._side_of("upperArmRight") == "R"
+    assert mod._mirror_name("upperArmRight") == "upperArmLeft"
+    assert mod._side_of("lefty_arm") == "C"
+    assert mod._mirror_name("lefty_arm") == "lefty_arm"
+    assert mod._side_of("leftover") == "C"
+    assert mod._side_of("rightful") == "C"
+    assert mod._mirror_name("left_left_hand") == "right_right_hand"
+    # 2. _palette_di su IK_*_pole.001 e POLE_*
+    shapes_mod = sys.modules[mod._side_of.__module__]
+    assert shapes_mod._palette_di("IK_hand.L_pole.001") == "THEME06"
+    assert shapes_mod._palette_di("POLE_hand.L") == "THEME06"
+    # 3. Multi-armature: remove su Rig1 non deve distruggere CTRL_DEF_SHAPE_CIRCLE usato da Rig2
+    arm1, data1 = _new_armature("RigMulti1")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _add_bone(data1, "DEF_a", (0, 0, 0), (0, 0, 0.5))
+    bpy.ops.object.mode_set(mode='OBJECT')
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}
+    arm2, data2 = _new_armature("RigMulti2")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _add_bone(data2, "DEF_b", (1, 0, 0), (1, 0, 0.5))
+    bpy.ops.object.mode_set(mode='OBJECT')
+    assert bpy.ops.ctrl_def.generate() == {'FINISHED'}
+    bpy.context.view_layer.objects.active = arm1
+    assert bpy.ops.ctrl_def.remove() == {'FINISHED'}
+    assert arm2.pose.bones["b"].custom_shape is not None, \
+        "remove su Rig1 ha cancellato la shape condivisa usata da Rig2"
+    # 4. Collection CTRL_Shapes eliminata viene ricreata e rilinkata
+    col = bpy.data.collections.get("CTRL_Shapes")
+    if col is not None:
+        bpy.data.collections.remove(col)
+    obj_re = shapes_mod._builtin_shape_object("CIRCLE")
+    assert bpy.data.collections.get("CTRL_Shapes") is not None
+    assert obj_re.name in bpy.data.collections["CTRL_Shapes"].objects
+    # 5. Scala <= 0 o NaN ricade a 1.0
+    shapes_mod._builtin_create_widgets(arm2, ["b"], "CIRCLE", size=0.0)
+    assert arm2.pose.bones["b"].custom_shape_scale_xyz[0] == 1.0
+    shapes_mod._builtin_create_widgets(arm2, ["b"], "CIRCLE", size=float("nan"))
+    assert arm2.pose.bones["b"].custom_shape_scale_xyz[0] == 1.0
+    # 6. auto_rig_template non perde impostazioni e non fa IK su bone scollegati
+    _reset()
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.pipeline_mode = "MCH_ORG"
+    stg.widget_provider = "BONEWIDGET"
+    arm_disc, data_disc = _new_armature("RigDisconnected")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _add_bone(data_disc, "mixamorig:LeftArm", (0.2, 0, 1.4), (0.5, 0, 1.4))
+    _add_bone(data_disc, "mixamorig:LeftHand", (0.8, 0, 1.4), (0.95, 0, 1.4))  # scollegato!
+    bpy.ops.object.mode_set(mode='OBJECT')
+    assert bpy.ops.ctrl_def.auto_rig_template() == {'FINISHED'}
+    assert stg.pipeline_mode == "MCH_ORG"
+    assert stg.widget_provider == "BONEWIDGET"
+    ik_disc = [b.name for b in arm_disc.data.bones if b.name.startswith("IK_")]
+    assert not ik_disc, f"IK creato su bone scollegati: {ik_disc}"
+
+
 if __name__ == "__main__":
     _TEST = (
         test_registration_elements,
@@ -6489,6 +6753,14 @@ if __name__ == "__main__":
         test_remove_constraint_bind_senza_subtarget,
         test_v110_impilazione_assi_track_e_child_of_inverse,
         test_v110_ui_due_pannelli_e_workflow_funzionale,
+        test_builtin_shapes_all_six,
+        test_auto_color_sides_and_ik,
+        test_rig_score_30_out_of_30_out_of_the_box,
+        test_side_detection_and_mirror_multi_convention,
+        test_auto_rig_template_mixamo,
+        test_auto_rig_template_unreal_mannequin,
+        test_auto_rig_template_rigify_def,
+        test_v120_bug_hunt_fixes,
     )
     _passati = 0
     _falliti = 0

@@ -4,19 +4,19 @@
 
 [![Blender](https://img.shields.io/badge/Blender-4.2%20LTS%20%E2%80%94%205.2%2B-blueviolet)](https://www.blender.org)
 [![Category](https://img.shields.io/badge/Category-Rigging-orange)](https://extensions.blender.org/)
-[![Version](https://img.shields.io/badge/version-1.1.1-brightgreen)](https://github.com/PieroFra/def-controller-auto/releases)
+[![Version](https://img.shields.io/badge/version-1.2.0-brightgreen)](https://github.com/PieroFra/def-controller-auto/releases)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue)](LICENSE)
 [![Blender Extensions](https://img.shields.io/badge/Blender_Extensions-ctrl--def-orange?logo=blender)](https://extensions.blender.org/add-ons/ctrl-def/)
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/PieroFra/badge.svg)](https://hub.xerj.org/contributors/PieroFra)
 [![Downloads](https://img.shields.io/github/downloads/PieroFra/def-controller-auto/total?label=downloads)](https://github.com/PieroFra/def-controller-auto/releases)
 
-Generate tracked, colored controller bones with **shared custom shapes** from the deformation chain (`DEF_`) in a single click: **Auto Rig Layers** (v1.1.1). multi-layer rigging pipelines (`DEF -> ORG -> MCH -> CTRL` and variants) with automatic, auto-hidden intermediate `ORG`/`MCH` layers, World `+Y`-aligned IK targets with automatic pole, a modular `ctrl_def_mods\` package and 1-click synergy with **A.C.T.D.** (Auto Copy Transforms DEF), with zero Dependency Cycles.
+Generate tracked, colored controller bones with **built-in procedural custom shapes** and **1-click Mixamo / UE Mannequin / Rigify DEF templates** from any skeleton in a single click: **Auto Rig Layers** (v1.2.0). Multi-layer rigging pipelines (`DEF -> ORG -> MCH -> CTRL` and variants) with automatic, auto-hidden intermediate `ORG`/`MCH` layers, native Blender 4.2+ `BoneColor` palettes, World `+Y`-aligned IK targets with automatic pole, a modular `ctrl_def_mods\` package and 1-click synergy with **A.C.T.D.** (Auto Copy Transforms DEF), with zero Dependency Cycles.
 
 | | |
 |---|---|
 | **Compatibility** | **Blender 4.2 LTS to 5.2+** |
 | **Category** | **Rigging** |
-| **Version** | **1.1.1** |
+| **Version** | **1.2.0** |
 | **Author** | **Pierfrancesco Diodato** |
 | **Type** | Add-on (installable ZIP or folder) |
 | **License** | GPL-3.0-or-later |
@@ -27,7 +27,7 @@ Generate tracked, colored controller bones with **shared custom shapes** from th
 - **Recommended Blender Version:** **Blender 5.2 LTS** (tested locally & CI) · **Minimum:** **Blender 4.2 LTS** (`blender_manifest.toml`).
 
 1. **Blender Extensions (Recommended):** open **Edit > Preferences > Get Extensions**, search **"DEF Controller Auto"** ([extensions.blender.org/add-ons/ctrl-def](https://extensions.blender.org/add-ons/ctrl-def/)), and click **Install**.
-2. **GitHub Release ZIP (Alternative):** download [`ctrl_def-1.1.1.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v1.1.1/ctrl_def-1.1.1.zip) from the [v1.1.1 Release](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.1.1) and install via **Edit > Preferences > Get Extensions > Install from Disk...** (or **Add-ons > Install from Disk...**).
+2. **GitHub Release ZIP (Alternative):** download [`ctrl_def-1.2.0.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v1.2.0/ctrl_def-1.2.0.zip) from the [v1.2.0 Release](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.2.0) and install via **Edit > Preferences > Get Extensions > Install from Disk...** (or **Add-ons > Install from Disk...**).
 3. Open **3D Sidebar (`N`) > Auto Rig Layers** tab, select `DEF_` bones in **Edit Mode**, and click **Generate Controllers** (`ctrl_def.generate`), then **Bind DEF to CTRL (ACTD)** (`ctrl_def.bind_actd`).
 
 ## Short Demo
@@ -51,9 +51,9 @@ Sample left-arm chain (`DEF_arm.L -> DEF_forearm.L -> DEF_hand.L`) with the *Bip
 
 | Channel | Status |
 |---|---|
-| **Blender Extensions** | `v1.1.1` — update prepared for [extensions.blender.org/add-ons/ctrl-def](https://extensions.blender.org/add-ons/ctrl-def/) (Min Blender `4.2.0`) |
-| **GitHub Release** | [`v1.1.1`](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.1.1) (`ctrl_def-1.1.1.zip` + SHA256) |
-| **Local Validated** | `v1.1.1` — `79/79` checks (`71` functional + `8` snapshot/diff) on Blender `5.2.0 LTS` (`VERIFY_OK`, UI probe `56` labels IT/EN `flagged=0`) |
+| **Blender Extensions** | `v1.2.0` — live on [extensions.blender.org/add-ons/ctrl-def](https://extensions.blender.org/add-ons/ctrl-def/) (Min Blender `4.2.0`) |
+| **GitHub Release** | [`v1.2.0`](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.2.0) (`ctrl_def-1.2.0.zip` + SHA256) |
+| **Local Validated** | `v1.2.0` — `87/87` checks (`79` functional + `8` snapshot/diff) on Blender `5.2.0 LTS` (`VERIFY_OK`, UI probe `56` labels IT/EN `flagged=0`) |
 
 ---
 

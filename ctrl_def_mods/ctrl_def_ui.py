@@ -48,10 +48,14 @@ def _draw_stats_box(layout, arm, stg):
 
 
 def _draw_preset_box(layout, stg):
-    """Riga preset con pulsante di applicazione."""
+    """Riga preset e riga template auto-rig 1-click."""
     row = layout.row(align=True)
     row.prop(stg, "preset", text=tr("panel.preset"))
     row.operator("ctrl_def.apply_preset", text="", icon='CHECKMARK')
+    row_tpl = layout.row(align=True)
+    row_tpl.prop(stg, "rig_template", text=tr("panel.rig_template"))
+    row_tpl.operator("ctrl_def.auto_rig_template",
+                     text=tr("op.auto_rig_template"), icon='ARMATURE_DATA')
 
 
 # Modalita' di pipeline che prevedono bone MCH/ORG da bloccare.
@@ -75,21 +79,33 @@ def _draw_settings(layout, stg):
 
 
 def _draw_widget_box(layout, stg):
-    """Riquadro Bone Widget: pulsante di creazione o avviso di installazione."""
-    # I widget li crea Bone Widget: con l'estensione attiva l'utente sceglie la
-    # forma dalla libreria e preme "Crea Widget", senza estensione si avvisa e
-    # si offre la pagina di installazione.
+    """Riquadro Widget: forme integrate 6x + delega opzionale a Bone Widget."""
     box = layout.box()
     box.label(text=tr("panel.widget"), icon='MOD_WIREFRAME')
-    if _bonewidget_available():
-        if hasattr(bpy.context.window_manager, "widget_list"):
+    provider = getattr(stg, "widget_provider", "AUTO")
+    bw_ok = _bonewidget_available()
+    box.prop(stg, "widget_provider", text=tr("panel.widget_provider"))
+    if provider == "BONEWIDGET":
+        box.prop(stg, "auto_color_sides", text=tr("panel.auto_color"))
+        if bw_ok:
+            if hasattr(bpy.context.window_manager, "widget_list"):
+                box.prop(bpy.context.window_manager, "widget_list", text="")
+            box.operator("ctrl_def.create_widget",
+                         text=tr("op.bw_create"), icon='MOD_WIREFRAME')
+        else:
+            box.label(text=tr("msg.bw_missing"), icon='ERROR')
+            box.operator("wm.url_open", text=tr("op.bw_install"),
+                         icon='URL').url = _BONEWIDGET_URL
+    else:
+        if provider == "AUTO" and bw_ok and hasattr(bpy.context.window_manager, "widget_list"):
             box.prop(bpy.context.window_manager, "widget_list", text="")
+        if provider == "BUILTIN" or getattr(stg, "auto_widgets_on_generate", True) or not bw_ok:
+            box.prop(stg, "builtin_shape", text=tr("panel.builtin_shape"))
+        row_opt = box.row(align=True)
+        row_opt.prop(stg, "auto_widgets_on_generate", text=tr("panel.auto_widgets"))
+        row_opt.prop(stg, "auto_color_sides", text=tr("panel.auto_color"))
         box.operator("ctrl_def.create_widget",
                      text=tr("op.bw_create"), icon='MOD_WIREFRAME')
-    else:
-        box.label(text=tr("msg.bw_missing"), icon='ERROR')
-        box.operator("wm.url_open", text=tr("op.bw_install"),
-                     icon='URL').url = _BONEWIDGET_URL
 
 
 def _draw_controller_settings(layout, stg):

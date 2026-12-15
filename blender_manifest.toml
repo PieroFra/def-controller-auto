@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "ctrl_def"
-version = "1.1.1"
+version = "1.2.0"
 name = "Auto Rig Layers (DEF / MCH / ORG / CTRL)"
 tagline = "Multi-layer FK/IK rig builder (DEF/MCH/ORG/CTRL) for skeletons"
 maintainer = "Pierfrancesco Diodato"
@@ -26,18 +26,27 @@ Auto Rig Layers builds clean, tracked controller chains on top of any
 skeleton and drives the deform bones through native, cycle-free constraints.
 
 Features:
-- Flexible source mode (PREFIX or SELECTED): build controller chains from
-  DEF_ bones or from any selected bones (Mixamo, Unreal, Rigify, custom rigs).
-- Multi-layer pipelines (DEF -> CTRL, DEF -> MCH -> CTRL,
-  DEF -> ORG -> MCH -> CTRL, MCH -> ORG, ORG -> CTRL, CUSTOM) with
-  auto-locked, auto-hidden intermediate layers and custom Bone Collection
-  assignment.
-- Flexible native constraint binder: 7 constraint types (Copy Transforms,
-  Copy Rotation, Copy Location, Copy Scale, Damped Track, Track To,
-  Child Of) with configurable space, influence and optional auto-bind,
-  plus optional 1-click synergy with A.C.T.D. (Auto Copy Transforms DEF).
-- World +Y aligned IK chains with automatic pole target, IK/FK switch,
-  snap in both directions and multi-chain bake.
+- Built-in procedural Custom Shapes (6 shared wireframe shapes: Circle, Cube,
+  Sphere, Arrow, Cross, Diamond) + optional Bone Widget delegation (`AUTO` /
+  `BUILTIN` / `BONEWIDGET`), with automatic native Blender 4.2+ `BoneColor`
+  side & role palettes (Left blue, Right red, Center yellow, IK green, Pole
+  purple) — passes `rig_score 30/30` out of the box.
+- 1-click Auto-Rig Templates (`AUTO_DETECT`, `Mixamo`, `UE Mannequin`,
+  `Rigify DEF`): detects skeleton conventions, builds controllers, binds
+  deform bones, wires 4 limb IK/Pole chains and IK/FK switch drivers in one
+  click.
+- Multi-convention L/R side detection & mirroring: `.L/.R`, `.l/.r`, `_L/_R`,
+  `_l/_r` (including `.001` suffixes), `Left`/`Right` word/camelCase tokens
+  (`mixamorig:LeftArm`, `upperarm_l`, `armLeft`).
+- Flexible source mode (PREFIX or SELECTED) and multi-layer pipelines
+  (DEF -> CTRL, DEF -> MCH -> CTRL, DEF -> ORG -> MCH -> CTRL, MCH -> ORG,
+  ORG -> CTRL, CUSTOM) with auto-locked intermediate layers and custom Bone
+  Collection assignment.
+- Flexible native constraint binder (7 constraint types: Copy Transforms,
+  Copy Rotation, Copy Location, Copy Scale, Damped Track, Track To, Child Of)
+  with optional 1-click synergy with A.C.T.D. (Auto Copy Transforms DEF).
+- World +Y aligned IK chains with automatic pole target, IK/FK switch, snap
+  in both directions and multi-chain bake.
 - Diagnostics and maintenance: rig_check, rig_migrate, rig_score,
   naming_doctor, cross-rig remap, pose library, JSON/CSV export and clean
   1-click removal via the armature JSON registry.

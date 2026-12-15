@@ -8,7 +8,8 @@ from bpy.types import Operator
 
 from .ctrl_def_i18n import tr
 from .ctrl_def_registry import _mark_generated_batch, _read_registry
-from .ctrl_def_shapes import _is_def_bone, _mirror_name
+from .ctrl_def_shapes import (_apply_bone_color, _builtin_create_widgets,
+                              _is_def_bone, _mirror_name)
 
 # ===========================================================================
 # Helper della generazione controller (usati da CTRLDEF_OT_generate)
@@ -204,9 +205,10 @@ def _configure_ctrl_pose_bones(arm, created, stg, role="CTRL", bcoll_name="CTRLS
     ogni coppia nel registro JSON in un colpo solo con _mark_generated_batch,
     indicando il ruolo per i bone meccanici/originali. Con lock_mch_org attivo
     i bone MCH/ORG non vengono ne' mostrati ne' mossi, cosi' non sporcano i
-    keyframe. Colore e custom shape non sono piu' gestiti qui: li governa
-    l'estensione opzionale Bone Widget. Restituisce il numero di controller
-    configurati.
+    keyframe. Per i soli controller (ruolo CTRL) con le opzioni automatiche
+    attive vengono applicati il colore nativo BoneColor e il widget integrato;
+    con widget_provider=BONEWIDGET i widget restano all'estensione.
+    Restituisce il numero di controller configurati.
     """
     # Nessun bone da configurare: la collection non va nemmeno creata, cosi'
     # non restano Bone Collection vuote dopo uno step senza risultati.
@@ -240,6 +242,24 @@ def _configure_ctrl_pose_bones(arm, created, stg, role="CTRL", bcoll_name="CTRLS
     # La collection meccanica resta nascosta: si animano solo i CTRL
     if bloccato and hasattr(bcoll, "is_visible"):
         bcoll.is_visible = False
+    # v1.2.0: colore e widget integrati solo sui controller (ruolo CTRL); i
+    # bone MCH/ORG restano nudi e senza colore, non si animano mai. Le due
+    # applicazioni sono best-effort: un fallimento non blocca la generazione.
+    if role == "CTRL":
+        nomi = [nome for nome, _ in created]
+        if getattr(stg, "auto_color_sides", True):
+            try:
+                _apply_bone_color(arm, nomi)
+            except Exception:
+                pass
+        if (getattr(stg, "auto_widgets_on_generate", True)
+                and getattr(stg, "widget_provider", "AUTO") != "BONEWIDGET"):
+            try:
+                _builtin_create_widgets(
+                    arm, nomi, getattr(stg, "builtin_shape", "CIRCLE"),
+                    stg.scale)
+            except Exception:
+                pass
     return len(created)
 
 

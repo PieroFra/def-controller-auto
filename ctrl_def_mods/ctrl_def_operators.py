@@ -14,8 +14,9 @@ from mathutils import Matrix, Vector
 from .ctrl_def_i18n import tr
 from .ctrl_def_registry import (_forget_generated_batch, _prune_registry,
                                 _read_registry, _write_registry)
-from .ctrl_def_shapes import (_bonewidget_available, _bonewidget_create,
-                              _is_def_bone, _mirror_name)
+from .ctrl_def_shapes import (_apply_bone_color, _bonewidget_available,
+                              _bonewidget_create, _builtin_create_widgets,
+                              _is_def_bone, _mirror_name, _side_of)
 
 # Preset rapidi dei controller: solo valori ancora posseduti dalle impostazioni
 # (il colore lo gestisce Bone Widget, la rotazione pure).
@@ -201,10 +202,17 @@ def _purge_unused_shapes(arm):
     # I pose bone si allineano ai bone solo uscendo da Edit Mode: leggere
     # custom_shape mentre i controller appena rimossi sono ancora in Edit
     # farebbe risultare "usate" le loro shape, quindi si esce prima
-    if arm.mode != 'OBJECT':
+    if arm is not None and arm.mode != 'OBJECT' and bpy.context.active_object == arm:
         bpy.ops.object.mode_set(mode='OBJECT')
-    in_uso = {pb.custom_shape.name for pb in arm.pose.bones
-              if pb.custom_shape is not None}
+    # Controlla TUTTE le armature del file: le shape CTRL_DEF_SHAPE_* sono
+    # condivise, quindi rimuovere un rig non deve azzerare i widget degli altri.
+    in_uso = set()
+    for ob in bpy.data.objects:
+        if ob.type != 'ARMATURE' or ob.pose is None:
+            continue
+        for pb in ob.pose.bones:
+            if pb.custom_shape is not None:
+                in_uso.add(pb.custom_shape.name)
     col = bpy.data.collections.get("CTRL_Shapes")
     nomi_col = {o.name for o in col.objects} if col is not None else set()
     for obj in list(bpy.data.objects):
@@ -1197,10 +1205,16 @@ def _rig_check_2_1(arm, context):
         prefix_def, prefix_ctrl, stg = _rig_prefixes(arm, context)
         bones = _rig_bones(arm)
         ctrl_names = set()
+        meccanici = set()
         try:
             registry = _read_registry(arm)
             if isinstance(registry, dict):
                 ctrl_names.update(registry.keys())
+                # I bone MCH/ORG registrati non sono controller utente: un rig
+                # multi-layer (pipeline DEF -> MCH -> CTRL) resta a 30/30.
+                for nome_voce, voce in registry.items():
+                    if isinstance(voce, dict) and voce.get("role") in ("MCH", "ORG"):
+                        meccanici.add(nome_voce)
         except Exception as exc:
             return (FAIL, "errore lettura registry: %s" % exc)
         for b in bones:
@@ -1208,7 +1222,8 @@ def _rig_check_2_1(arm, context):
                 ctrl_names.add(b.name)
             if b.name.startswith("CTRL_") or b.name.startswith("CTRL."):
                 ctrl_names.add(b.name)
-        ctrl_bones = [b for b in bones if b.name in ctrl_names]
+        ctrl_bones = [b for b in bones
+                      if b.name in ctrl_names and b.name not in meccanici]
         if not ctrl_bones:
             return (NT, "nessun controller")
         senza_shape = []
@@ -1752,7 +1767,11 @@ def _rig_check_5_6(arm, context):
         if not registry:
             return (NT, "registro vuoto")
         senza_shape = []
-        for ctrl_name in registry:
+        for ctrl_name, voce in registry.items():
+            # I bone meccanici (MCH/ORG) non sono controller animabili: non
+            # devono avere custom_shape e non vanno penalizzati (multi-layer).
+            if isinstance(voce, dict) and voce.get("role") in ("MCH", "ORG"):
+                continue
             pb = arm.pose.bones.get(ctrl_name)
             shape = getattr(pb, "custom_shape", None) if pb is not None else None
             if shape is None:
@@ -2732,6 +2751,23 @@ def _add_ik_target_chain(arm, bcoll_name, chain, pole=False, align_world_y=True,
     if pole:
         con.pole_target = arm
         con.pole_subtarget = "IK_" + chain[-1] + "_pole"
+    # v1.2.0: colore BoneColor e forme integrate su target IK (DIAMOND) e pole (SPHERE).
+    try:
+        scena = bpy.context.scene
+        stg = getattr(scena, "ctrl_def_settings", None) if scena is not None else None
+        ik_nome = "IK_" + chain[-1]
+        pole_nome = ik_nome + "_pole"
+        creati_nomi = [ik_nome] + ([pole_nome] if pole else [])
+        if stg is None or getattr(stg, "auto_color_sides", True):
+            _apply_bone_color(arm, creati_nomi)
+        if (stg is None or (getattr(stg, "auto_widgets_on_generate", True)
+                            and getattr(stg, "widget_provider", "AUTO") != "BONEWIDGET")):
+            scala = getattr(stg, "scale", 1.0) if stg is not None else 1.0
+            _builtin_create_widgets(arm, [ik_nome], "DIAMOND", scala)
+            if pole and pole_source == "BONE":
+                _builtin_create_widgets(arm, [pole_nome], "SPHERE", scala * 0.6)
+    except Exception:
+        pass
     # NIENTE driver automatico qui: lo switch IK/FK resta opt-in con
     # ctrl_def.apply_ik_fk (niente driver a sorpresa sui rig esistenti).
     return creati
@@ -3080,9 +3116,9 @@ class CTRLDEF_OT_create_widget(Operator):
         return tr("tip.op.create_widget")
 
     def execute(self, context):
-        # I widget sono delegati a Bone Widget: senza l'estensione non si
-        # crea nulla e non si sollevano eccezioni.
-        if not _bonewidget_available():
+        stg = context.scene.ctrl_def_settings
+        provider = getattr(stg, "widget_provider", "AUTO")
+        if provider == "BONEWIDGET" and not _bonewidget_available():
             self.report({'WARNING'}, tr("msg.bw_missing"))
             return {'CANCELLED'}
         arm = context.active_object
@@ -3097,18 +3133,261 @@ class CTRLDEF_OT_create_widget(Operator):
         scelti = [pb.name for pb in arm.pose.bones
                   if pb.name in registro and _pose_bone_selected(pb)]
         if not scelti:
-            # Nessun controller selezionato: il widget va a tutti i registrati
-            scelti = list(registro.keys())
+            # Nessun controller selezionato: il widget va ai soli controller
+            # animabili (esclusi MCH/ORG intermedi).
+            scelti = [
+                n for n, v in registro.items()
+                if not (isinstance(v, dict) and v.get("role") in ("MCH", "ORG"))
+            ]
         if not scelti:
             _ensure_armature_mode(context, arm, 'OBJECT')
             self.report({'ERROR'}, tr("msg.no_registered"))
             return {'CANCELLED'}
-        stg = context.scene.ctrl_def_settings
-        if not _bonewidget_create(arm, scelti, stg.widget_name, stg.scale):
-            _ensure_armature_mode(context, arm, 'OBJECT')
-            self.report({'WARNING'}, tr("msg.bw_missing"))
-            return {'CANCELLED'}
+        usato_bw = False
+        if provider == "BONEWIDGET":
+            if not _bonewidget_create(arm, scelti, stg.widget_name, stg.scale):
+                _ensure_armature_mode(context, arm, 'OBJECT')
+                self.report({'WARNING'}, tr("msg.bw_missing"))
+                return {'CANCELLED'}
+            usato_bw = True
+        elif provider == "AUTO" and _bonewidget_available():
+            usato_bw = _bonewidget_create(arm, scelti, stg.widget_name, stg.scale)
+        if not usato_bw:
+            forma = getattr(stg, "builtin_shape", "CIRCLE")
+            if not _builtin_create_widgets(arm, scelti, forma, stg.scale):
+                _ensure_armature_mode(context, arm, 'OBJECT')
+                self.report({'WARNING'}, tr("msg.no_registered"))
+                return {'CANCELLED'}
+            if getattr(stg, "auto_color_sides", True):
+                _apply_bone_color(arm, scelti)
         self.report({'INFO'}, tr("op.bw_create") + ": " + str(len(scelti)))
+        return {'FINISHED'}
+
+
+# ===========================================================================
+# Template 1-click Auto-Rig (v1.2.0): Mixamo, Unreal Mannequin, Rigify DEF
+# ===========================================================================
+_TEMPLATE_LIMBS = {
+    "MIXAMO": (
+        ("leftarm", "leftforearm", "lefthand"),
+        ("rightarm", "rightforearm", "righthand"),
+        ("leftupleg", "leftleg", "leftfoot"),
+        ("rightupleg", "rightleg", "rightfoot"),
+    ),
+    "UNREAL_MANNEQUIN": (
+        ("upperarm_l", "lowerarm_l", "hand_l"),
+        ("upperarm_r", "lowerarm_r", "hand_r"),
+        ("thigh_l", "calf_l", "foot_l"),
+        ("thigh_r", "calf_r", "foot_r"),
+    ),
+    "RIGIFY_DEF": (
+        ("upper_arm.l", "forearm.l", "hand.l"),
+        ("upper_arm.r", "forearm.r", "hand.r"),
+        ("thigh.l", "shin.l", "foot.l"),
+        ("thigh.r", "shin.r", "foot.r"),
+    ),
+}
+
+
+def _norm_template_bone(nome):
+    """Normalizza il nome di un bone per il matching dei template."""
+    s = str(nome or "").strip()
+    if ":" in s:
+        s = s.split(":", 1)[1]
+    low = s.lower()
+    for pref in ("ctrl_", "ctrl.", "def_", "def-", "def.", "mch_", "mch-", "org_", "org-"):
+        if low.startswith(pref):
+            low = low[len(pref):]
+            break
+    return low
+
+
+def _detect_rig_template(arm):
+    """Riconosce automaticamente la convenzione dello scheletro."""
+    if arm is None or arm.type != 'ARMATURE':
+        return "GENERIC"
+    nomi = [b.name for b in arm.data.bones]
+    if not nomi:
+        return "GENERIC"
+    norm = {_norm_template_bone(n) for n in nomi}
+    if any(n.lower().startswith("mixamorig:") for n in nomi):
+        return "MIXAMO"
+    if {"leftarm", "leftupleg"}.issubset(norm) or {"rightarm", "rightupleg"}.issubset(norm):
+        return "MIXAMO"
+    if {"upperarm_l", "thigh_l"}.issubset(norm) or {"pelvis", "spine_01"}.issubset(norm):
+        return "UNREAL_MANNEQUIN"
+    if any(n.startswith(("DEF-", "DEF_")) for n in nomi):
+        return "RIGIFY_DEF"
+    if {"upper_arm.l", "thigh.l"}.issubset(norm):
+        return "RIGIFY_DEF"
+    return "GENERIC"
+
+
+def _find_template_limb_chains(arm, ctrl_names, template_id):
+    """Trova fino a 4 catene di arti (2 o 3 bone, root -> tip) nei controller."""
+    if arm is None or not ctrl_names:
+        return []
+    mappa = {}
+    for nome in ctrl_names:
+        chiave = _norm_template_bone(nome)
+        if chiave not in mappa:
+            mappa[chiave] = nome
+    patterns = _TEMPLATE_LIMBS.get(template_id)
+    if patterns is None:
+        patterns = (
+            _TEMPLATE_LIMBS["MIXAMO"]
+            + _TEMPLATE_LIMBS["UNREAL_MANNEQUIN"]
+            + _TEMPLATE_LIMBS["RIGIFY_DEF"]
+        )
+    catene = []
+    usati = set()
+    for tupla in patterns:
+        trovati = [mappa[k] for k in tupla if k in mappa]
+        if len(trovati) < 2 or any(n in usati for n in trovati):
+            continue
+        # Verifica la gerarchia reale parent-child nella sub-catena IK (primi 2
+        # bone): evita IK rotti su bone scollegati o catene non consecutive.
+        sub = trovati[:2]
+        b_child = arm.data.bones.get(sub[1])
+        if b_child is None or b_child.parent is None or b_child.parent.name != sub[0]:
+            continue
+        catene.append(trovati)
+        usati.update(trovati)
+    return catene
+
+
+class CTRLDEF_OT_auto_rig_template(Operator):
+    bl_idname = "ctrl_def.auto_rig_template"
+    bl_label = tr("op.auto_rig_template")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def description(cls, context, properties):
+        return tr("tip.op.auto_rig_template")
+
+    def execute(self, context):
+        arm = _resolve_armature(context)
+        if arm is None or arm.type != "ARMATURE":
+            self.report({'ERROR'}, tr("msg.no_armature"))
+            return {'CANCELLED'}
+        stg = context.scene.ctrl_def_settings
+        tpl = getattr(stg, "rig_template", "AUTO_DETECT")
+        if tpl == "AUTO_DETECT":
+            tpl = _detect_rig_template(arm)
+        # Salva stato UI, oggetto attivo e modalita' per ripristino garantito.
+        orig_active = context.view_layer.objects.active
+        orig_mode = arm.mode
+        orig_state = {
+            "source_mode": stg.source_mode,
+            "pipeline_mode": stg.pipeline_mode,
+            "prefix_def": stg.prefix_def,
+            "prefix_ctrl": stg.prefix_ctrl,
+            "custom_collection_name": stg.custom_collection_name,
+            "parent": stg.parent,
+            "mirror": stg.mirror,
+            "widget_provider": stg.widget_provider,
+            "auto_widgets_on_generate": stg.auto_widgets_on_generate,
+            "auto_color_sides": stg.auto_color_sides,
+            "bind_constraint_type": stg.bind_constraint_type,
+            "bind_space": stg.bind_space,
+            "bind_influence": stg.bind_influence,
+            "bind_stack_mode": stg.bind_stack_mode,
+        }
+        ctrl_names = []
+        ik_creati = 0
+        try:
+            _ensure_armature_mode(context, arm, 'EDIT')
+            ebones = arm.data.edit_bones
+            deform = [eb for eb in ebones if eb.use_deform
+                      and not eb.name.startswith(("CTRL_", "MCH_", "ORG_", "IK_"))]
+            if not deform:
+                deform = [eb for eb in ebones
+                          if not eb.name.startswith(("CTRL_", "MCH_", "ORG_", "IK_"))]
+            if not deform:
+                self.report({'ERROR'}, tr("msg.no_def_bones"))
+                return {'CANCELLED'}
+            deform_names = [eb.name for eb in deform]
+            for eb in ebones:
+                eb.select = False
+                eb.select_head = False
+                eb.select_tail = False
+            for eb in deform:
+                eb.select = True
+                eb.select_head = True
+                eb.select_tail = True
+            _ensure_armature_mode(context, arm, 'OBJECT')
+
+            # Imposta una configurazione deterministica per il template 1-click.
+            stg.pipeline_mode = "DEF_CTRL"
+            stg.source_mode = "SELECTED"
+            stg.custom_collection_name = ""
+            stg.parent = "CHAIN"
+            stg.mirror = False
+            stg.widget_provider = "BUILTIN"
+            stg.auto_widgets_on_generate = True
+            stg.auto_color_sides = True
+            stg.bind_constraint_type = "COPY_TRANSFORMS"
+            stg.bind_space = "WORLD"
+            stg.bind_influence = 1.0
+            stg.bind_stack_mode = False
+            if tpl == "RIGIFY_DEF" and any(b.name.startswith("DEF-") for b in arm.data.bones):
+                stg.prefix_def = "DEF-"
+                stg.prefix_ctrl = ""
+            elif tpl == "RIGIFY_DEF" and any(b.name.startswith("DEF_") for b in arm.data.bones):
+                stg.prefix_def = "DEF_"
+                stg.prefix_ctrl = ""
+            else:
+                stg.prefix_ctrl = "CTRL_"
+
+            try:
+                res_gen = bpy.ops.ctrl_def.generate()
+            except RuntimeError as exc:
+                self.report({'ERROR'}, str(exc))
+                return {'CANCELLED'}
+            if res_gen != {'FINISHED'}:
+                return res_gen
+
+            # Assegna i bone deform sorgente alla collection DEF (pulizia rig_score 5.1).
+            coll_def = _coll_ensure(arm.data, "DEF")
+            for nome_def in deform_names:
+                b_def = arm.data.bones.get(nome_def)
+                if b_def is not None and coll_def.name not in (c.name for c in b_def.collections):
+                    coll_def.assign(b_def)
+
+            reg = _read_registry(arm)
+            _apply_native_bindings(arm, reg, stg)
+
+            ctrl_names = [n for n, v in reg.items()
+                          if not (isinstance(v, dict) and v.get("role") in ("MCH", "ORG"))]
+            catene = _find_template_limb_chains(arm, ctrl_names, tpl)
+            for catena in catene:
+                sub_chain = catena[:2] if len(catena) >= 3 else catena
+                if _add_ik_target_chain(
+                        arm, "IK", sub_chain, pole=True,
+                        align_world_y=stg.ik_align_world_y,
+                        pole_source="BONE"):
+                    ik_creati += 1
+            if ik_creati > 0:
+                bpy.ops.ctrl_def.apply_ik_fk()
+            _ensure_armature_mode(context, arm, 'OBJECT')
+        finally:
+            for k, val in orig_state.items():
+                try:
+                    setattr(stg, k, val)
+                except Exception:
+                    pass
+            try:
+                if orig_mode in ('OBJECT', 'POSE', 'EDIT') and arm.mode != orig_mode:
+                    _ensure_armature_mode(context, arm, orig_mode)
+                if orig_active is not None and orig_active.name in bpy.data.objects:
+                    context.view_layer.objects.active = orig_active
+            except Exception:
+                pass
+        self.report(
+            {'INFO'},
+            "%s (%s): CTRL=%d, IK=%d" % (
+                tr("msg.template_applied"), tpl, len(ctrl_names), ik_creati),
+        )
         return {'FINISHED'}
 
 

@@ -6,6 +6,7 @@ from .ctrl_def_generation import CTRLDEF_OT_generate
 from .ctrl_def_operators import (CTRLDEF_OT_add_ik, CTRLDEF_OT_apply_ik_fk,
                                  CTRLDEF_OT_apply_preset,
                                  CTRLDEF_OT_auto_collection,
+                                 CTRLDEF_OT_auto_rig_template,
                                  CTRLDEF_OT_bake_ik_to_fk, CTRLDEF_OT_bind_actd,
                                  CTRLDEF_OT_character_picker,
                                  CTRLDEF_OT_create_widget, CTRLDEF_OT_diagnose,
@@ -31,6 +32,7 @@ from .ctrl_def_ui import CTRLDEF_PT_constraints, CTRLDEF_PT_panel
 _classes = [
     CTRLDEF_PG_settings,
     CTRLDEF_OT_apply_preset,
+    CTRLDEF_OT_auto_rig_template,
     CTRLDEF_OT_generate,
     CTRLDEF_OT_create_widget,
     CTRLDEF_OT_diagnose,

@@ -150,6 +150,40 @@ def _items_bind_track_axis(self, context):
     return _cache_items(9, voci)
 
 
+def _items_widget_provider(self, context):
+    """Sorgente dei widget: auto, forme integrate o estensione Bone Widget."""
+    voci = [
+        ("AUTO", tr("provider.auto"), tr("tip.provider.auto")),
+        ("BUILTIN", tr("provider.builtin"), tr("tip.provider.builtin")),
+        ("BONEWIDGET", tr("provider.bonewidget"), tr("tip.provider.bonewidget")),
+    ]
+    return _cache_items(10, voci)
+
+
+def _items_builtin_shape(self, context):
+    """Forme wireframe integrate create da CTRL_DEF (6 forme)."""
+    voci = [
+        ("CIRCLE", tr("shape.circle"), ""),
+        ("CUBE", tr("shape.cube"), ""),
+        ("SPHERE", tr("shape.sphere"), ""),
+        ("ARROW", tr("shape.arrow"), ""),
+        ("CROSS", tr("shape.cross"), ""),
+        ("DIAMOND", tr("shape.diamond"), ""),
+    ]
+    return _cache_items(11, voci)
+
+
+def _items_rig_template(self, context):
+    """Template di rig riconosciuti dall'auto-rig in un click."""
+    voci = [
+        ("AUTO_DETECT", tr("template.auto"), tr("tip.template.auto")),
+        ("MIXAMO", tr("template.mixamo"), ""),
+        ("UNREAL_MANNEQUIN", tr("template.unreal"), ""),
+        ("RIGIFY_DEF", tr("template.rigify"), ""),
+    ]
+    return _cache_items(12, voci)
+
+
 def _on_pipeline_update(self, context):
     """Allinea i prefissi DEF/CTRL alla pipeline scelta.
 
@@ -224,6 +258,35 @@ class CTRLDEF_PG_settings(PropertyGroup):
     # editabile: il nome non e' vincolato a un elenco chiuso di widget.
     widget_name: StringProperty(
         name=tr("panel.shape"), default="Circle")
+    # v1.2.0: sorgente dei widget e opzioni automatiche. NON entrano in
+    # _SETTINGS_KEYS, quindi i preset salvati restano compatibili.
+    # AUTO usa Bone Widget quando presente, altrimenti le forme integrate.
+    widget_provider: EnumProperty(
+        name=tr("panel.widget_provider"),
+        description=tr("tip.prop.widget_provider"),
+        items=_items_widget_provider)
+    # Forma wireframe integrata usata quando il widget non viene delegato a
+    # Bone Widget (provider BUILTIN, oppure AUTO senza estensione).
+    builtin_shape: EnumProperty(
+        name=tr("panel.builtin_shape"),
+        description=tr("tip.prop.builtin_shape"),
+        items=_items_builtin_shape)
+    # Colore nativo BoneColor per lato (L blu, R rossa, centro giallo) e per
+    # ruolo IK (verde) / pole (viola), applicato alla generazione.
+    auto_color_sides: BoolProperty(
+        name=tr("panel.auto_color"), default=True,
+        description=tr("tip.prop.auto_color"))
+    # Widget integrato assegnato ai controller appena generati (e ai target
+    # IK: DIAMOND al target, SPHERE al pole).
+    auto_widgets_on_generate: BoolProperty(
+        name=tr("panel.auto_widgets"), default=True,
+        description=tr("tip.prop.auto_widgets"))
+    # Template del rig per l'auto-rig in un click: AUTO_DETECT riconosce
+    # Mixamo, Unreal Mannequin e Rigify dal nome dei bone.
+    rig_template: EnumProperty(
+        name=tr("panel.rig_template"),
+        description=tr("tip.prop.rig_template"),
+        items=_items_rig_template)
     # Mappa JSON del Naming Doctor, editabile dalla sidebar (Avanzate). Non
     # entra in _SETTINGS_KEYS, quindi i preset salvati non la contengono e
     # restano compatibili. Default "{}" = nessuna rinomina da applicare.
