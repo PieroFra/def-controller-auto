@@ -297,6 +297,18 @@ def _ensure_armature_mode(context, arm, mode):
     """Rende attiva l'armatura e la porta nella modalita' richiesta."""
     if arm is None or arm.type != 'ARMATURE':
         return
+    # Un altro oggetto attivo in una modalita' non-OBJECT (Mesh in EDIT,
+    # WEIGHT_PAINT, SCULPT) tiene Blender fuori dalla modalita' oggetto:
+    # mode_set sull'armatura fallirebbe con RuntimeError. Si riporta prima
+    # quell'oggetto a OBJECT, poi si attiva l'armatura.
+    prev = getattr(context, "active_object", None) or context.view_layer.objects.active
+    if prev is not None and prev is not arm \
+            and getattr(prev, "mode", "OBJECT") != "OBJECT":
+        try:
+            context.view_layer.objects.active = prev
+            bpy.ops.object.mode_set(mode='OBJECT')
+        except RuntimeError:
+            pass
     context.view_layer.objects.active = arm
     if arm.mode != mode:
         bpy.ops.object.mode_set(mode=mode)
@@ -988,12 +1000,20 @@ def _rig_check_1_1(arm, context):
     try:
         prefix_def, prefix_ctrl, stg = _rig_prefixes(arm, context)
         bones = _rig_bones(arm)
+        registry = _read_registry(arm)
+        reg_defs = {v.get("def") for v in registry.values()
+                    if isinstance(v, dict) and v.get("def")} \
+            if isinstance(registry, dict) else set()
+        # Sui rig di template (Mixamo, UE, Rigify) il prefisso DEF_ non esiste:
+        # i bone deform registrati come sorgente di un controller sono la prova
+        # che l'armatura deforma, quindi valgono come bone DEF.
         def_bones = [b for b in bones
-                     if _is_def_bone(b, prefix_def) or (not prefix_def and b.use_deform)]
+                     if _is_def_bone(b, prefix_def)
+                     or (not prefix_def and b.use_deform)
+                     or (b.use_deform and b.name in reg_defs)]
         has_org = any(b.name.startswith("ORG_") for b in bones)
         has_mch = any(b.name.startswith("MCH_") or b.name.startswith("INT_ORG_")
                       for b in bones)
-        registry = _read_registry(arm)
         ik_constraints, err = _rig_score_ik_constraints(arm)
         if err is not None:
             return (FAIL, "errore lettura IK: %s" % err)
@@ -1002,7 +1022,7 @@ def _rig_check_1_1(arm, context):
         # check darebbe un falso FAIL sui rig nativi composti da soli DEF.
         if not def_bones or not (has_org or has_mch or registry):
             return (FAIL, "DEF_/ORG_/controller mancanti")
-        if ik_constraints and not has_mch:
+        if ik_constraints and not (has_mch or registry):
             return (FAIL, "MCH_/INT_ORG_ mancanti con IK")
         return (OK, "")
     except Exception as exc:
@@ -1017,7 +1037,10 @@ def _rig_check_1_2(arm, context):
         pesati, err = _rig_weighted_groups(arm)
         if err is not None:
             return (FAIL, "errore lettura pesi: %s" % err)
-        prefisso = (prefix_def or "DEF_").upper()
+        registry = _read_registry(arm)
+        reg_defs = {v.get("def") for v in registry.values()
+                    if isinstance(v, dict) and v.get("def")} \
+            if isinstance(registry, dict) else set()
         bad_deform = []
         for b in bones:
             ha_pesi = b.name in pesati
@@ -1026,9 +1049,11 @@ def _rig_check_1_2(arm, context):
                 bad_deform.append(b.name)
                 continue
             # Deform acceso senza pesi: e' un difetto solo fuori dai bone
-            # previsti per deformare (DEF e meccanici arrivano ai pesi dopo).
+            # previsti per deformare (DEF, meccanici e i DEF registrati dai
+            # template arrivano ai pesi dopo).
             if b.use_deform and not ha_pesi:
-                if b.name.upper().startswith(prefisso) or _rig_is_mechanical(b.name):
+                if _rig_is_deform_bone(b.name, prefix_def) \
+                        or _rig_is_mechanical(b.name) or b.name in reg_defs:
                     continue
                 bad_deform.append(b.name)
         return (OK if not bad_deform else FAIL, "; ".join(bad_deform[:5]))
@@ -1082,10 +1107,12 @@ def _rig_check_1_4(arm, context):
                 bad_names.append(nome)
                 continue
             # Il prefisso DEF e' confrontato senza distinzione di maiuscole:
-            # DEF_Pelvis con prefisso DEF_ e' un nome sano.
-            prefisso = (prefix_def or "DEF_").upper()
+            # DEF_Pelvis con prefisso DEF_ e' un nome sano. Un rig Rigify usa
+            # DEF-<nome>: entrambe le forme sono valide a prescindere dal
+            # prefisso scelto nelle impostazioni.
+            valid_def = tuple(p.upper() for p in (prefix_def, "DEF_", "DEF-") if p)
             if nome.upper().startswith("DEF") and \
-                    not nome.upper().startswith(prefisso):
+                    not nome.upper().startswith(valid_def):
                 bad_names.append(nome)
         return (OK if not bad_names else FAIL, "; ".join(bad_names[:5]))
     except Exception as exc:
@@ -1439,8 +1466,16 @@ def _rig_check_3_3(arm, context):
         bones = _rig_bones(arm)
         bone_names = {b.name for b in bones}
         prefix_def, prefix_ctrl, stg = _rig_prefixes(arm, context)
+        registry = _read_registry(arm)
+        reg_defs = {v.get("def") for v in registry.values()
+                    if isinstance(v, dict) and v.get("def")} \
+            if isinstance(registry, dict) else set()
+        # I DEF registrati dai template non portano il prefisso DEF_: restano
+        # bone deformanti e devono possedere il loro vertex group.
         def_bones = [b for b in bones
-                     if _is_def_bone(b, prefix_def) or (not prefix_def and b.use_deform)]
+                     if _is_def_bone(b, prefix_def)
+                     or (not prefix_def and b.use_deform)
+                     or b.name in reg_defs]
         meshes = _rig_meshes(arm)
         if not meshes:
             return (NT, "nessuna mesh")
@@ -3194,6 +3229,10 @@ def _norm_template_bone(nome):
     s = str(nome or "").strip()
     if ":" in s:
         s = s.split(":", 1)[1]
+    # Il suffisso di collisione Blender (.001) non fa parte della convenzione
+    # del rig: va tolto prima del matching, altrimenti upper_arm.L.001 non
+    # riconosce la catena "upper_arm.l" di _TEMPLATE_LIMBS["RIGIFY_DEF"].
+    s = re.sub(r"\.\d{3}$", "", s)
     low = s.lower()
     for pref in ("ctrl_", "ctrl.", "def_", "def-", "def.", "mch_", "mch-", "org_", "org-"):
         if low.startswith(pref):

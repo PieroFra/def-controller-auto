@@ -6683,6 +6683,101 @@ def test_v120_bug_hunt_fixes():
     assert not ik_disc, f"IK creato su bone scollegati: {ik_disc}"
 
 
+def test_v120_template_rig_score_30_and_mesh_edit_mode():
+    """Template Mixamo/UE/Rigify devono ottenere RIG_SCORE 30/30 out-of-the-box
+    e _ensure_armature_mode deve uscire dalla modalita' non-OBJECT di una Mesh."""
+    mod = _addon_module()
+    ops_mod = sys.modules[mod.__name__ + ".ctrl_def_mods.ctrl_def_operators"]
+
+    def _build_and_score(name, specs):
+        _reset()
+        arm_obj, arm_data = _new_armature(name)
+        bpy.ops.object.mode_set(mode='EDIT')
+        for bname, h, t, p in specs:
+            eb = _add_bone(arm_data, bname, h, t, parent_name=p)
+            eb.use_deform = True
+        bpy.ops.object.mode_set(mode='OBJECT')
+        stg = bpy.context.scene.ctrl_def_settings
+        stg.rig_template = "AUTO_DETECT"
+        assert bpy.ops.ctrl_def.auto_rig_template() == {'FINISHED'}
+        assert bpy.ops.ctrl_def.rig_score() == {'FINISHED'}
+        raw = arm_obj.get("_ctrl_def_last_rig_score", "")
+        assert "RIG_SCORE 30/30" in raw, f"{name} atteso 30/30, ottenuto: {raw}"
+
+    _build_and_score("TplScoreMixamo", [
+        ("mixamorig:Hips", (0, 0, 1.0), (0, 0, 1.15), None),
+        ("mixamorig:Spine", (0, 0, 1.15), (0, 0, 1.45), "mixamorig:Hips"),
+        ("mixamorig:LeftArm", (0.2, 0, 1.4), (0.5, 0, 1.4), "mixamorig:Spine"),
+        ("mixamorig:LeftForeArm", (0.5, 0, 1.4), (0.8, 0.05, 1.4), "mixamorig:LeftArm"),
+        ("mixamorig:LeftHand", (0.8, 0.05, 1.4), (0.95, 0.05, 1.4), "mixamorig:LeftForeArm"),
+        ("mixamorig:LeftUpLeg", (0.12, 0, 0.95), (0.12, 0, 0.5), "mixamorig:Hips"),
+        ("mixamorig:LeftLeg", (0.12, 0, 0.5), (0.12, -0.05, 0.08), "mixamorig:LeftUpLeg"),
+        ("mixamorig:LeftFoot", (0.12, -0.05, 0.08), (0.12, -0.25, 0.0), "mixamorig:LeftLeg"),
+    ])
+    _build_and_score("TplScoreUE5", [
+        ("pelvis", (0, 0, 1.0), (0, 0, 1.15), None),
+        ("spine_01", (0, 0, 1.15), (0, 0, 1.45), "pelvis"),
+        ("upperarm_l", (0.2, 0, 1.4), (0.5, 0, 1.4), "spine_01"),
+        ("lowerarm_l", (0.5, 0, 1.4), (0.8, 0.05, 1.4), "upperarm_l"),
+        ("hand_l", (0.8, 0.05, 1.4), (0.95, 0.05, 1.4), "lowerarm_l"),
+        ("thigh_l", (0.12, 0, 0.95), (0.12, 0, 0.5), "pelvis"),
+        ("calf_l", (0.12, 0, 0.5), (0.12, -0.05, 0.08), "thigh_l"),
+        ("foot_l", (0.12, -0.05, 0.08), (0.12, -0.25, 0.0), "calf_l"),
+    ])
+    _build_and_score("TplScoreRigify", [
+        ("DEF-spine", (0, 0, 1.0), (0, 0, 1.4), None),
+        ("DEF-upper_arm.L", (0.2, 0, 1.4), (0.5, 0, 1.4), "DEF-spine"),
+        ("DEF-forearm.L", (0.5, 0, 1.4), (0.8, 0.05, 1.4), "DEF-upper_arm.L"),
+        ("DEF-hand.L", (0.8, 0.05, 1.4), (0.95, 0.05, 1.4), "DEF-forearm.L"),
+        ("DEF-thigh.L", (0.12, 0, 0.95), (0.12, 0, 0.5), "DEF-spine"),
+        ("DEF-shin.L", (0.12, 0, 0.5), (0.12, -0.05, 0.08), "DEF-thigh.L"),
+        ("DEF-foot.L", (0.12, -0.05, 0.08), (0.12, -0.25, 0.0), "DEF-shin.L"),
+    ])
+
+    # Mesh attiva in EDIT mode non deve far fallire _ensure_armature_mode
+    _reset()
+    arm_obj, arm_data = _new_armature("RigMeshEdit")
+    bpy.ops.object.mode_set(mode='EDIT')
+    _add_bone(arm_data, "DEF_spine", (0, 0, 0), (0, 0, 0.5))
+    bpy.ops.object.mode_set(mode='OBJECT')
+    bpy.ops.mesh.primitive_cube_add(size=0.4)
+    mesh_obj = bpy.context.active_object
+    bpy.ops.object.mode_set(mode='EDIT')
+    assert mesh_obj.mode == 'EDIT'
+    ops_mod._ensure_armature_mode(bpy.context, arm_obj, 'EDIT')
+    assert arm_obj.mode == 'EDIT'
+    assert mesh_obj.mode == 'OBJECT'
+    ops_mod._ensure_armature_mode(bpy.context, arm_obj, 'OBJECT')
+
+
+def test_v120_rigify_collision_001_symmetric_ik():
+    """Una collisione .001 su upper_arm.L deve comunque produrre IK_forearm.L
+    simmetrico rispetto a IK_forearm.R, non IK_hand.L."""
+    _reset()
+    arm_obj, arm_data = _new_armature("RigRigifyColl001")
+    bpy.ops.object.mode_set(mode='EDIT')
+    sp = _add_bone(arm_data, "DEF-spine", (0, 0, 1.0), (0, 0, 1.4))
+    sp.use_deform = True
+    # Bone non-deform pre-esistente che occupa il nome target upper_arm.L
+    ext = _add_bone(arm_data, "upper_arm.L", (0, 2, 1.4), (0, 2, 1.6))
+    ext.use_deform = False
+    for s, sg in (("L", 1.0), ("R", -1.0)):
+        ua = _add_bone(arm_data, f"DEF-upper_arm.{s}", (sg * 0.2, 0, 1.4), (sg * 0.5, 0, 1.4), parent_name="DEF-spine")
+        fa = _add_bone(arm_data, f"DEF-forearm.{s}", (sg * 0.5, 0, 1.4), (sg * 0.8, 0.05, 1.4), parent_name=f"DEF-upper_arm.{s}")
+        ha = _add_bone(arm_data, f"DEF-hand.{s}", (sg * 0.8, 0.05, 1.4), (sg * 0.95, 0.05, 1.4), parent_name=f"DEF-forearm.{s}")
+        for eb in (ua, fa, ha):
+            eb.use_deform = True
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+    stg = bpy.context.scene.ctrl_def_settings
+    stg.rig_template = "AUTO_DETECT"
+    assert bpy.ops.ctrl_def.auto_rig_template() == {'FINISHED'}
+    assert "upper_arm.L.001" in arm_data.bones
+    assert "IK_forearm.L" in arm_data.bones, f"IK_forearm.L mancante: {[b.name for b in arm_data.bones]}"
+    assert "IK_forearm.R" in arm_data.bones, f"IK_forearm.R mancante: {[b.name for b in arm_data.bones]}"
+    assert "IK_hand.L" not in arm_data.bones, "IK_hand.L asimmetrico creato per collisione .001"
+
+
 if __name__ == "__main__":
     _TEST = (
         test_registration_elements,
@@ -6761,6 +6856,8 @@ if __name__ == "__main__":
         test_auto_rig_template_unreal_mannequin,
         test_auto_rig_template_rigify_def,
         test_v120_bug_hunt_fixes,
+        test_v120_template_rig_score_30_and_mesh_edit_mode,
+        test_v120_rigify_collision_001_symmetric_ik,
     )
     _passati = 0
     _falliti = 0

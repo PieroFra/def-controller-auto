@@ -92,9 +92,24 @@ _LANG_CODES = {"it": "it_IT", "en": "en_US"}
 MARGIN = 24.0          # px di margine laterale della regione UI
 MAX_WIDTH = 1024       # larghеzza massima dei PNG finali
 _PANEL_MIN_WIDTH = 520 # larghezza utile imposta alla sidebar
-# In Blender 5.x i pannelli senza bl_category finiscono in un tab col nome del
-# bl_label: il tab di Ctrl Def e' "DEF Ctrl".
-PANEL_CATEGORIES = ("DEF Ctrl", "Rigging")
+# Contenitore reale di ogni voce misurata: (fattore di larghezza, padding).
+# Ogni etichetta vive in una riga diversa (pannello, split 52/48, etichetta di
+# una property split, valore di una enum, meta' di una riga a 2 colonne):
+# confrontarle tutte con `region.width - 24` dava falsi TRUNC/TIGHT.
+_CONTAINERS = {
+    "full": (1.00, 28.0),       # titoli, sezioni, pulsanti e label a piena riga
+    "split_52": (0.52, 28.0),   # panel.stats dentro box.split(factor=0.52)
+    "split_48": (0.48, 12.0),   # stats.line, seconda meta' dello stesso split
+    "split_prop": (0.40, 8.0),  # etichetta sotto use_property_split = True
+    "enum_val": (0.60, 34.0),   # valore di una enum sotto use_property_split
+    "half": (0.50, 28.0),       # righe a 2 colonne (pulsanti e checkbox)
+}
+# Entrambi i pannelli (CTRLDEF_PT_panel e CTRLDEF_PT_constraints) dichiarano
+# bl_category = "Auto Rig Layers": il tab della sidebar e' quello. I due valori
+# successivi sono i fallback storici: "DEF Ctrl" e' il tab che Blender 5.x crea
+# per un pannello senza bl_category (nome del bl_label), "Rigging" la categoria
+# del progetto.
+PANEL_CATEGORIES = ("Auto Rig Layers", "DEF Ctrl", "Rigging")
 # Catena DEF dell'armatura di prova (token di default del progetto: DEF_ / CTRL_)
 _BONES = ("DEF_Spine", "DEF_Chest", "DEF_Neck", "DEF_Head",
           "DEF_Hand.L", "DEF_Hand.R")
@@ -220,21 +235,41 @@ def _select_active_bone(rig, bone_name):
 
 
 def _panel_labels(mod, lang):
-    """Etichette realmente disegnate dal pannello, in questa lingua.
+    """Etichette realmente disegnate dai pannelli, in questa lingua.
 
     Le etichette di Ctrl Def sono I18N dinamica (`tr()`), quindi non si
-    estraggono letterali dal sorgente: si valutano le chiavi usate dai
-    helper di disegno di `ctrl_def_ui.py` e si aggiungono i nomi UI reali
-    delle property (bl_rna) e le voci visibili delle EnumProperty.
+    estraggono letterali dal sorgente: si valutano le chiavi usate dai due
+    pannelli (CTRLDEF_PT_panel e CTRLDEF_PT_constraints) e si aggiungono i
+    nomi UI reali delle property (bl_rna) e le voci visibili delle
+    EnumProperty. Copertura v1.2.0: setup, preset, template 1-click, widget
+    integrati, colore BoneColor, catene IK, export, Bone Browser e
+    pannello dei constraint.
+
+    Ogni voce porta il PROPRIO contenitore di layout (chiave di _CONTAINERS):
+    pannello, riga a split 52/48, etichetta o valore di una property split,
+    meta' di una riga a due colonne. Misurare tutto contro la larghezza della
+    regione produceva allarmi su righe che in realta' hanno spazio in abbondanza.
     """
     stg = bpy.context.scene.ctrl_def_settings
+    tr = mod.tr
     texts = []
 
-    def add(kind, text):
+    def add(kind, text, container="full"):
         if text:
-            texts.append((kind, str(text)))
+            texts.append((kind, str(text), container))
 
-    tr = mod.tr
+    def add_prop(key, container="full"):
+        """Nome UI reale di una property; una property assente non ferma il probe."""
+        try:
+            add("prop", stg.bl_rna.properties[key].name, container)
+        except (AttributeError, KeyError, TypeError):
+            pass
+
+    def add_keys(keys, container="full"):
+        """Etichette I18N dinamiche: si misura il testo tradotto in questa lingua."""
+        for key in keys:
+            add("label", tr(key), container)
+
     arm = bpy.context.active_object
     def_count = ctrl_count = 0
     if arm is not None and arm.type == "ARMATURE":
@@ -247,39 +282,86 @@ def _panel_labels(mod, lang):
 
     # Titolo + box stato armatura (disegnato solo con armatura attiva)
     add("label", tr("panel.label"))
-    add("label", tr("panel.stats"))
-    add("label", tr("stats.line") % (def_count, ctrl_count))
-    # Box preset + impostazioni (propriet'a: usare i nomi UI reali)
-    add("prop", stg.bl_rna.properties["preset"].name)
-    for key in ("prefix_def", "prefix_ctrl", "widget_name", "scale",
-                "parent", "mirror", "pipeline_mode", "lock_mch_org",
-                "ik_align_world_y", "ik_create_pole"):
-        add("prop", stg.bl_rna.properties[key].name)
-    # Voci visibili delle EnumProperty (dropdown e parent) + etichette i18n
-    # attuali (widget_name e' StringProperty, non enum: si misura la chiave
-    # "panel.shape") + sezioni e guida rapida
-    for key in ("panel.shape", "panel.scale",
-                "sec.setup", "sec.controller", "sec.advanced", "sec.guide",
-                "guide.1", "guide.2", "guide.3", "guide.4", "guide.5",
-                "guide.6", "guide.7",
-                "parent.chain", "parent.bone", "parent.root",
-                "parent.none", "parent.def",
-                "preset.default", "preset.biped", "preset.root",
-                "preset.face",
-                "pipeline.def_ctrl", "pipeline.def_mch_ctrl",
-                "pipeline.def_org_mch_ctrl", "pipeline.mch_org",
-                "pipeline.org_ctrl", "pipeline.custom"):
-        add("label", tr(key))
-    # Operazioni principali + box Target IK (panel.ik) + box Export (panel.export)
-    add("label", tr("panel.ik"))
-    add("label", tr("op.add_ik"))
-    add("label", tr("panel.export"))
-    for key in ("op.export_json", "op.export_csv",
-                "op.save_preset", "op.load_preset",
-                "op.generate", "op.diagnose", "op.rig_check", "op.rig_migrate",
-                "op.bind_actd", "op.remove",
-                "op.apply_preset"):
-        add("label", tr(key))
+    add("label", tr("panel.stats"), "split_52")
+    add("label", tr("stats.line") % (def_count, ctrl_count), "split_48")
+    # Box Rig Score in sezione Setup: voto compatto e una riga per categoria
+    # (formato di _draw_rig_score_box in ctrl_def_ui.py)
+    add("label", "Rig Score: 30/30")
+    for categoria in ("STRUTTURA 6/6", "CONTROLLI 7/7", "DEFORMAZIONE 7/7",
+                      "MANUTENIBILITA 4/4", "CONSEGNA 6/6"):
+        add("label", categoria)
+    # Property sotto use_property_split = True: etichetta nel 40% della riga
+    # (_draw_preset_box, _draw_settings, _draw_widget_box, _draw_constraints_panel)
+    for key in ("preset", "rig_template"):              # _draw_preset_box
+        add_prop(key, "split_prop")
+    for key in ("source_mode", "pipeline_mode", "prefix_def", "prefix_ctrl",
+                "custom_collection_name"):
+        add_prop(key, "split_prop")                     # _draw_settings
+    for key in ("lock_mch_org", "mirror"):              # toggle a piena larghezza
+        add_prop(key)
+    for key in ("scale", "parent"):                     # _draw_controller_settings
+        add_prop(key)
+    for key in ("widget_provider", "builtin_shape"):
+        add_prop(key, "split_prop")                     # _draw_widget_box
+    for key in ("auto_widgets_on_generate", "auto_color_sides"):
+        add_prop(key, "half")                           # checkbox a 2 colonne
+    add_prop("widget_name")                             # label/prop a riga piena
+    for key in ("ik_align_world_y", "ik_create_pole", "ik_pole_source",
+                "ik_chain_length", "ik_target_space", "ik_fk_switch"):
+        add_prop(key)                                   # _draw_ik_box
+    for key in ("bone_filter", "bone_layer_filter"):
+        add_prop(key)                                   # _draw_bone_browser
+    add_prop("naming_rename_map")                       # _draw_advanced_actions
+    for key in ("bind_constraint_type", "bind_track_axis", "bind_space",
+                "bind_influence"):
+        add_prop(key, "split_prop")                     # _draw_constraints_panel
+    for key in ("bind_stack_mode", "auto_bind_on_generate"):
+        add_prop(key)                                   # toggle a piena larghezza
+    # Riquadri, sezioni, guida rapida e messaggi di stato vuoto
+    add_keys(("panel.shape", "panel.scale", "panel.widget",
+              "panel.bind_section", "panel.ik", "panel.export",
+              "panel.bone_browser", "panel.rename_map_json",
+              "msg.bw_missing", "msg.no_bone_match",
+              "sec.setup", "sec.controller", "sec.advanced", "sec.bones",
+              "sec.guide",
+              "guide.1", "guide.2", "guide.3", "guide.4", "guide.5",
+              "guide.6", "guide.7"))
+    # Voci visibili delle EnumProperty: preset, template, sorgente, pipeline,
+    # provider e forme stanno sotto use_property_split (valore nel 60% della
+    # riga); parent, pole, spazi e layer sono su riga piena.
+    add_keys(("preset.default", "preset.biped", "preset.root", "preset.face",
+              "template.auto", "template.mixamo", "template.unreal",
+              "template.rigify",
+              "source.prefix", "source.selected",
+              "pipeline.def_ctrl", "pipeline.def_mch_ctrl",
+              "pipeline.def_org_mch_ctrl", "pipeline.mch_org",
+              "pipeline.org_ctrl", "pipeline.custom",
+              "provider.auto", "provider.builtin", "provider.bonewidget",
+              "shape.circle", "shape.cube", "shape.sphere", "shape.arrow",
+              "shape.cross", "shape.diamond",
+              "con.copy_transforms", "con.copy_rotation",
+              "con.copy_location", "con.copy_scale", "con.damped_track",
+              "con.track_to", "con.child_of"), "enum_val")
+    add_keys(("parent.chain", "parent.bone", "parent.root", "parent.none",
+              "parent.def",
+              "pole.bone", "pole.mesh",
+              "space.world", "space.local", "space.object", "space.pose",
+              "layer.all", "layer.def", "layer.mch", "layer.org",
+              "layer.ctrl", "layer.ik", "layer.other"))
+    # Operatori a piena riga (righe proprie o dentro box/colonne piene)
+    add_keys(("op.apply_preset", "op.auto_rig_template", "op.bw_create",
+              "op.bw_install", "op.generate", "op.add_ik",
+              "op.bake_ik_to_fk", "op.export_json", "op.export_csv",
+              "op.save_preset", "op.load_preset", "op.remove",
+              "op.bind_actd"))
+    # Operatori dentro righe a 2 colonne (meta' della larghezza utile)
+    add_keys(("op.auto_collection", "op.character_picker",
+              "op.handoff_animator", "op.restore_rigger", "op.snap_ik_to_fk",
+              "op.snap_fk_to_ik", "op.save_pose", "op.load_pose",
+              "op.diagnose", "op.rig_score", "op.rig_check", "op.rig_migrate",
+              "op.manifest", "op.manifest_diff", "op.remap",
+              "op.naming_doctor"), "half")
+    add_keys(("op.set_ik_target_space", "op.apply_ik_fk"), "full")
     # de-duplica mantenendo l'ordine
     seen = set()
     uniq = []
@@ -311,7 +393,7 @@ def _ui_scale():
 
 # --- sidebar e regione UI -------------------------------------------------------
 def _sidebar_region():
-    """(window, area, region) della sidebar della vista 3D, tab "DEF Ctrl"."""
+    """(window, area, region) della sidebar della vista 3D, tab "Auto Rig Layers"."""
     win = bpy.context.window_manager.windows[0]
     for area in win.screen.areas:
         if area.type != "VIEW_3D":
@@ -383,7 +465,7 @@ def _set_sidebar_width(ui, area):
 
 
 def _activate_tab(region):
-    """Attiva il tab "DEF Ctrl" e verifica che resti attivo.
+    """Attiva il tab "Auto Rig Layers" e verifica che resti attivo.
 
     Va fatto DOPO che i pannelli esistono (dopo il primo redraw): prima di
     allora la regione resetta la categoria al tab predefinito ("Oggetto").
@@ -495,6 +577,19 @@ def prepare(lang):
     return mod, rig
 
 
+# Fattore di larghezza e padding (px a scale=1) per ciascun contenitore reale
+# della UI: riflette gli split effettivi di ctrl_def_ui.py invece di
+# confrontare tutto alla larghezza piena della regione.
+_CONTAINERS = {
+    "full": (1.0, 28.0),
+    "split_52": (0.52, 28.0),
+    "split_48": (0.48, 12.0),
+    "split_prop": (0.40, 8.0),
+    "enum_val": (0.60, 34.0),
+    "half": (0.50, 28.0),
+}
+
+
 def probe(lang):
     """Prepara la scena, misura la regione e valuta ogni etichetta."""
     mod, rig = prepare(lang)
@@ -521,25 +616,27 @@ def probe(lang):
     labels = _panel_labels(mod, lang)
     flagged = 0
     tight = 0
-    widest = 0.0
-    for kind, text in labels:
+    widest_req = 0.0
+    for kind, text, container in labels:
+        factor, pad = _CONTAINERS.get(container, (1.0, 28.0))
+        eff_avail = max(0.0, available * factor - pad * scale)
         w = _text_width(text, scale)
-        widest = max(widest, w)
-        if available <= 0:
+        widest_req = max(widest_req, (w + pad * scale) / factor)
+        if available <= 0 or eff_avail <= 0:
             status = "NOWIDTH"
-        elif w > available:
+        elif w > eff_avail:
             status = "TRUNC?"
             flagged += 1
-        elif w > available * 0.85:
+        elif w > eff_avail * 0.85:
             status = "TIGHT"
             tight += 1
         else:
             status = "OK"
-        _say('UI_TEXT {0} kind={1} w={2:.0f} avail={3:.0f} "{4}"'.format(
-            status, kind, w, available, text))
+        _say('UI_TEXT {0} kind={1} box={2} w={3:.0f} avail={4:.0f} "{5}"'.format(
+            status, kind, container, w, eff_avail, text))
 
     # Box Target IK e Export: espansione (contenuto pienamente disegnabile)
-    # = larghezza inferiore at' a TIGHT sul loro insieme di etichette.
+    # = larghezza inferiore a TIGHT sul loro insieme di etichette.
     ik_ok = all(not _text_width(mod.tr(k), scale) > available
                 for k in ("panel.ik", "op.add_ik"))
     export_ok = all(not _text_width(mod.tr(k), scale) > available
@@ -552,7 +649,7 @@ def probe(lang):
     if not export_ok:
         flagged += 1
 
-    min_safe = widest + MARGIN
+    min_safe = widest_req + MARGIN
     _say("UI_SUMMARY labels={0} flagged={1} region_width={2} min_safe_width={3:.0f}".format(
         len(labels), flagged, width, min_safe))
     # screenshot nella stessa sessione: niente doppia preparazione

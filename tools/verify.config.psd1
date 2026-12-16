@@ -6,7 +6,7 @@
     Build         = 'scripts\build_monolith.py'
     Runner        = 'tools\scripts\run_tests.ps1'
     RunnerArgs    = @()
-    ExpectedTotal = 87
+    ExpectedTotal = 89
     DiffPaths     = @('__init__.py', 'ctrl_def_mods')
     IndexOutput   = 'tools\INDEX.md'
 }

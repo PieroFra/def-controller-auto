@@ -42,20 +42,26 @@ def _draw_stats_box(layout, arm, stg):
                     if (_is_def_bone(b, stg.prefix_def) if stg.prefix_def else b.use_deform))
     ctrl_count = len(data)
     box = layout.box()
-    row = box.row(align=True)
-    row.label(text=tr("panel.stats"), icon='INFO')
-    row.label(text=tr("stats.line") % (def_count, ctrl_count))
+    # Split 52/48: "Stato Armatura" e "DEF: X | CTRL: Y" restano separati e
+    # non si sovrappongono mai, anche nella sidebar piu' stretta (fallback su
+    # row() per i mock UI nei test headless).
+    cont = box.split(factor=0.52, align=False) if hasattr(box, "split") else box.row(align=False)
+    cont.label(text=tr("panel.stats"), icon='INFO')
+    cont.label(text=tr("stats.line") % (def_count, ctrl_count))
 
 
 def _draw_preset_box(layout, stg):
-    """Riga preset e riga template auto-rig 1-click."""
-    row = layout.row(align=True)
+    """Preset, template e auto-rig 1-click: mai tre widget sulla stessa riga."""
+    col = layout.column(align=False)
+    col.use_property_split = True
+    col.use_property_decorate = False
+    row = col.row(align=True)
     row.prop(stg, "preset", text=tr("panel.preset"))
     row.operator("ctrl_def.apply_preset", text="", icon='CHECKMARK')
-    row_tpl = layout.row(align=True)
-    row_tpl.prop(stg, "rig_template", text=tr("panel.rig_template"))
-    row_tpl.operator("ctrl_def.auto_rig_template",
-                     text=tr("op.auto_rig_template"), icon='ARMATURE_DATA')
+    # Template e auto-rig su righe piene: nessuna compressione a 3 widget.
+    col.prop(stg, "rig_template", text=tr("panel.rig_template"))
+    col.operator("ctrl_def.auto_rig_template",
+                 text=tr("op.auto_rig_template"), icon='ARMATURE_DATA')
 
 
 # Modalita' di pipeline che prevedono bone MCH/ORG da bloccare.
@@ -64,29 +70,39 @@ _LOCK_MODES = ("DEF_MCH_CTRL", "DEF_ORG_MCH_CTRL", "MCH_ORG", "ORG_CTRL")
 
 def _draw_settings(layout, stg):
     """Setup: sorgente, pipeline, prefissi, Bone Collection custom e mirror."""
-    layout.use_property_split = True
-    layout.use_property_decorate = False
     col = layout.column(align=False)
+    col.use_property_split = True
+    col.use_property_decorate = False
     col.prop(stg, "source_mode", text=tr("panel.source_mode"))
     col.prop(stg, "pipeline_mode", text=tr("panel.pipeline"))
     if getattr(stg, "source_mode", "PREFIX") == "PREFIX":
         col.prop(stg, "prefix_def", text=tr("panel.prefix_def"))
     col.prop(stg, "prefix_ctrl", text=tr("panel.prefix_ctrl"))
     col.prop(stg, "custom_collection_name", text=tr("panel.custom_collection"))
+    # I toggle booleani restano a piena larghezza (come in _draw_constraints_panel):
+    # con property split la casella si schiaccia a destra e l'etichetta si tronca.
+    opt = layout.column(align=True)
+    opt.use_property_split = False
     if getattr(stg, "pipeline_mode", "DEF_CTRL") in _LOCK_MODES:
-        col.prop(stg, "lock_mch_org", text=tr("panel.lock_mch_org"))
-    col.prop(stg, "mirror", text=tr("panel.mirror"))
+        opt.prop(stg, "lock_mch_org", text=tr("panel.lock_mch_org"))
+    opt.prop(stg, "mirror", text=tr("panel.mirror"))
 
 
 def _draw_widget_box(layout, stg):
     """Riquadro Widget: forme integrate 6x + delega opzionale a Bone Widget."""
     box = layout.box()
     box.label(text=tr("panel.widget"), icon='MOD_WIREFRAME')
+    # Split etichetta/valore dentro il box: senza, "Sorgente Widget" si tronca
+    # a "Widget ..." nella sidebar stretta.
+    box.use_property_split = True
+    box.use_property_decorate = False
     provider = getattr(stg, "widget_provider", "AUTO")
     bw_ok = _bonewidget_available()
     box.prop(stg, "widget_provider", text=tr("panel.widget_provider"))
     if provider == "BONEWIDGET":
-        box.prop(stg, "auto_color_sides", text=tr("panel.auto_color"))
+        row_opt = box.row(align=True)
+        row_opt.use_property_split = False
+        row_opt.prop(stg, "auto_color_sides", text=tr("panel.auto_color"))
         if bw_ok:
             if hasattr(bpy.context.window_manager, "widget_list"):
                 box.prop(bpy.context.window_manager, "widget_list", text="")
@@ -102,6 +118,7 @@ def _draw_widget_box(layout, stg):
         if provider == "BUILTIN" or getattr(stg, "auto_widgets_on_generate", True) or not bw_ok:
             box.prop(stg, "builtin_shape", text=tr("panel.builtin_shape"))
         row_opt = box.row(align=True)
+        row_opt.use_property_split = False
         row_opt.prop(stg, "auto_widgets_on_generate", text=tr("panel.auto_widgets"))
         row_opt.prop(stg, "auto_color_sides", text=tr("panel.auto_color"))
         box.operator("ctrl_def.create_widget",
@@ -127,19 +144,18 @@ def _draw_ik_box(layout, stg=None):
         layout.prop(stg, "ik_chain_length", text=tr("panel.ik_chain_length"),
                     slider=True)
     layout.operator("ctrl_def.add_ik", text=tr("op.add_ik"), icon='CONSTRAINT')
+    # Snap e Bake mai nella stessa riga: tre pulsanti testuali si troncano.
     row = layout.row(align=True)
     row.operator("ctrl_def.snap_ik_to_fk", text=tr("op.snap_ik_to_fk"))
     row.operator("ctrl_def.snap_fk_to_ik", text=tr("op.snap_fk_to_ik"))
-    row.operator("ctrl_def.bake_ik_to_fk", text=tr("op.bake_ik_to_fk"))
+    layout.operator("ctrl_def.bake_ik_to_fk", text=tr("op.bake_ik_to_fk"))
     if stg is not None:
-        row = layout.row(align=True)
-        row.prop(stg, "ik_target_space", text=tr("panel.ik_target_space"))
-        op_space = row.operator("ctrl_def.set_ik_target_space",
-                                text=tr("op.set_ik_target_space"))
+        layout.prop(stg, "ik_target_space", text=tr("panel.ik_target_space"))
+        op_space = layout.operator("ctrl_def.set_ik_target_space",
+                                   text=tr("op.set_ik_target_space"))
         op_space.space = stg.ik_target_space
-        row = layout.row(align=True)
-        row.prop(stg, "ik_fk_switch", text=tr("panel.ik_fk_switch"), slider=True)
-        row.operator("ctrl_def.apply_ik_fk", text=tr("op.apply_ik_fk"))
+        layout.prop(stg, "ik_fk_switch", text=tr("panel.ik_fk_switch"), slider=True)
+        layout.operator("ctrl_def.apply_ik_fk", text=tr("op.apply_ik_fk"))
 
 
 def _draw_export_box(layout):
@@ -318,7 +334,10 @@ def _draw_advanced_actions(layout, arm=None, stg=None):
     # "{}" e rispondeva "nessun rename da applicare". Il campo resta vuoto o
     # "{}" di default e il pulsante gli passa il valore corrente.
     if stg is not None:
-        layout.prop(stg, "naming_rename_map", text=tr("panel.rename_map_json"))
+        # Etichetta su riga piena e campo senza testo: il nome lungo
+        # "Mappa Rinomina Naming Doctor (JSON)" non viene mai troncato.
+        layout.label(text=tr("panel.rename_map_json"))
+        layout.prop(stg, "naming_rename_map", text="")
     row = layout.row(align=True)
     row.operator("ctrl_def.remap", text=tr("op.remap"), icon='ARMATURE_DATA')
     pulsante = row.operator("ctrl_def.naming_doctor", text=tr("op.naming_doctor"),
