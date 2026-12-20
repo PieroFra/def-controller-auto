@@ -178,10 +178,10 @@ The runners print the suite verdict: `VERDETTO: OK passati=<n> falliti=0 totale=
 
 ## 📦 Installable ZIP
 
-The installable package for `v1.1.1` is the **modular package**: the generated entry point plus the `ctrl_def_mods\` module folder, with no wrapping folder:
+The installable package for `v1.2.0` is the **modular package**: the generated entry point plus the `ctrl_def_mods\` module folder, with no wrapping folder:
 
 ```
-ctrl_def-1.1.1.zip
+ctrl_def-1.2.0.zip
 ├── __init__.py              (generated entry point: bl_info + re-exports)
 ├── blender_manifest.toml
 ├── README.md
@@ -200,7 +200,7 @@ ctrl_def-1.1.1.zip
 
 The release ZIP contains the English `README.md` only (the Italian version lives in the repository); each archive is accompanied by its `.sha256` checksum file in `dist\`.
 
-**Alternatively:** download [`ctrl_def-1.1.1.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v1.1.1/ctrl_def-1.1.1.zip) (with its `.sha256` checksum file) from the [v1.1.1 Release](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.1.1). Installing from **Blender Extensions** remains the recommended way.
+**Alternatively:** download [`ctrl_def-1.2.0.zip`](https://github.com/PieroFra/def-controller-auto/releases/download/v1.2.0/ctrl_def-1.2.0.zip) (with its `.sha256` checksum file) from the [v1.2.0 Release](https://github.com/PieroFra/def-controller-auto/releases/tag/v1.2.0). Installing from **Blender Extensions** remains the recommended way.
 
 **Official page on Blender Extensions:** <https://extensions.blender.org/add-ons/ctrl-def/>. The extension is approved and installable directly from Blender 4.2+: *Edit > Preferences > Get Extensions*, search **"DEF Controller Auto"** and click *Install*.
 
