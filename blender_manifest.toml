@@ -7,6 +7,9 @@ tagline = "Multi-layer FK/IK rig builder (DEF/MCH/ORG/CTRL) for skeletons"
 maintainer = "Pierfrancesco Diodato"
 type = "add-on"
 
+# Sito progetto (repository GitHub ufficiale).
+website = "https://github.com/PieroFra/def-controller-auto"
+
 blender_version_min = "4.2.0"
 
 license = [
